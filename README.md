@@ -9,6 +9,21 @@ Given a pair of co-registered longitudinal brain MRI scans $(x_{t_1}, x_{t_2})$ 
 
 ---
 
+## Visual Architecture Overview
+
+> See [docs/DIAGRAMS.md](docs/DIAGRAMS.md) for captions and interactive Mermaid diagrams, and [docs/THEORY_AND_RESULTS.md](docs/THEORY_AND_RESULTS.md) for the mathematical derivations and Fold 0 diagnostics. Diagrams are generated reproducibly via `python3 scripts/generate_diagrams.py`.
+
+### 1. Multi-Sequence 3D MRI Preprocessing, Pairing & Zero-Leakage LOPO Slicing
+![Multi-Sequence 3D MRI Preprocessing, Pairing & Zero-Leakage LOPO Slicing](docs/figures/fig1_data_slicing_lopo.png)
+
+### 2. Phase B: Hybrid Longitudinal SimCLR + Auxiliary $\Delta t$ Domain Adaptation
+![Phase B Hybrid Longitudinal SimCLR + Auxiliary Δt Domain Adaptation](docs/figures/fig2_phase_b_simclr.png)
+
+### 3. Downstream `SiameseLongitudinalUNet3D` & 3-State Lesion Evolution
+![Downstream SiameseLongitudinalUNet3D & 3-State Lesion Evolution](docs/figures/fig3_siamese_unet_evolution.png)
+
+---
+
 ## Key Architectural Highlights
 
 1. **Modular 3D Volumetric Backbones (`src/models/backbones/`)**
@@ -38,6 +53,12 @@ simclr-ms-mri/
 ├── configs/
 │   ├── default.yaml                 # Hyperparameters for MedicalNet 3D ResNet-18 pipeline
 │   └── brats_segresnet.yaml         # Hyperparameters for MONAI BraTS SegResNet pipeline
+├── docs/
+│   ├── DIAGRAMS.md                  # Visual architecture diagrams (PNG + colored Mermaid fallbacks)
+│   ├── THEORY_AND_RESULTS.md        # Mathematical theory, notebook walkthrough & Fold 0 diagnostics
+│   └── figures/                     # Publication-grade SVG/PNG figures & real MRI slice assets
+├── scripts/
+│   └── generate_diagrams.py         # Reproducible SVG + 2x Retina PNG diagram generator
 ├── src/
 │   ├── data/
 │   │   ├── isbi_dataset.py          # Flexible ISBI 2015 NIfTI scanner, visit-pair builder, zero-leakage LOPO splits
