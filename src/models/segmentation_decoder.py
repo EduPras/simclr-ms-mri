@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from src.models.backbone import MedicalNet3DResNet18
+from src.models.backbones import BaseLongitudinalBackbone
 
 
 class TemporalDifferenceFusionBlock3D(nn.Module):
@@ -55,16 +55,29 @@ class TimeFiLM3D(nn.Module):
 class DecoderUpBlock3D(nn.Module):
     """3D upsampling block that dynamically aligns to skip resolution and applies residual 3D convs."""
 
-    def __init__(self, in_channels: int, skip_channels: int, out_channels: int) -> None:
+    def __init__(
+        self,
+        in_channels: int,
+        skip_channels: int,
+        out_channels: int,
+        dropout_p: float = 0.15,
+    ) -> None:
         super().__init__()
-        self.conv = nn.Sequential(
+        layers = [
             nn.Conv3d(in_channels + skip_channels, out_channels, kernel_size=3, padding=1, bias=False),
             nn.InstanceNorm3d(out_channels, affine=True),
             nn.LeakyReLU(0.1, inplace=True),
-            nn.Conv3d(out_channels, out_channels, kernel_size=3, padding=1, bias=False),
-            nn.InstanceNorm3d(out_channels, affine=True),
-            nn.LeakyReLU(0.1, inplace=True),
+        ]
+        if dropout_p > 0.0:
+            layers.append(nn.Dropout3d(p=dropout_p))
+        layers.extend(
+            [
+                nn.Conv3d(out_channels, out_channels, kernel_size=3, padding=1, bias=False),
+                nn.InstanceNorm3d(out_channels, affine=True),
+                nn.LeakyReLU(0.1, inplace=True),
+            ]
         )
+        self.conv = nn.Sequential(*layers)
 
     def forward(self, x: torch.Tensor, skip: torch.Tensor) -> torch.Tensor:
         if x.shape[2:] != skip.shape[2:]:
@@ -73,44 +86,61 @@ class DecoderUpBlock3D(nn.Module):
 
 
 class SiameseLongitudinalUNet3D(nn.Module):
-    """Siamese 3D MedicalNet + Multi-Scale Temporal Difference & FiLM(Δt) Decoder for t2 Mask Prediction."""
+    """Siamese 3D Backbone + Multi-Scale Temporal Difference & FiLM(Δt) Decoder for t2 Mask Prediction."""
 
     def __init__(
         self,
-        backbone: MedicalNet3DResNet18,
+        backbone: BaseLongitudinalBackbone,
         decoder_channels: Sequence[int] = (256, 128, 64, 32),
         freeze_backbone: bool = True,
+        dropout_p: float = 0.15,
     ) -> None:
         super().__init__()
         self.backbone = backbone
         if freeze_backbone:
             self.backbone.freeze_all()
 
-        c0, c1, c2, c3, c4 = 64, 64, 128, 256, 512
-        d3_ch, d2_ch, d1_ch, d0_ch = decoder_channels
+        stage_items = list(backbone.feature_channels.items())
+        n_stages = len(stage_items)
+        if n_stages < 2:
+            raise ValueError(f"Backbone must expose at least 2 feature stages, got {n_stages}.")
 
-        # Multi-scale temporal difference fusion blocks
-        self.fuse0 = TemporalDifferenceFusionBlock3D(c0, d0_ch)
-        self.fuse1 = TemporalDifferenceFusionBlock3D(c1, d1_ch)
-        self.fuse2 = TemporalDifferenceFusionBlock3D(c2, d2_ch)
-        self.fuse3 = TemporalDifferenceFusionBlock3D(c3, d3_ch)
-        self.fuse4 = TemporalDifferenceFusionBlock3D(c4, d3_ch)
+        if len(decoder_channels) < n_stages - 1:
+            raise ValueError(
+                f"Expected at least {n_stages - 1} decoder_channels for {n_stages} backbone stages, "
+                f"got {len(decoder_channels)}."
+            )
+        resolved_dec_channels = list(decoder_channels)[-(n_stages - 1) :]
+        d_channels_rev = list(reversed(resolved_dec_channels))  # finest -> coarsest
+        stage_out_channels = d_channels_rev + [d_channels_rev[-1]]  # len == n_stages
 
-        # Bottleneck Δt FiLM modulation
-        self.film_bottleneck = TimeFiLM3D(d3_ch)
+        self.stage_keys = [k for k, _ in stage_items]
+        self.fuse_blocks = nn.ModuleList(
+            [
+                TemporalDifferenceFusionBlock3D(in_ch, stage_out_channels[idx])
+                for idx, (_, in_ch) in enumerate(stage_items)
+            ]
+        )
 
-        # Progressive 3D decoder path
-        self.up3 = DecoderUpBlock3D(d3_ch, d3_ch, d2_ch)
-        self.up2 = DecoderUpBlock3D(d2_ch, d2_ch, d1_ch)
-        self.up1 = DecoderUpBlock3D(d1_ch, d1_ch, d0_ch)
-        self.up0 = DecoderUpBlock3D(d0_ch, d0_ch, d0_ch)
+        bottleneck_ch = stage_out_channels[-1]
+        self.film_bottleneck = TimeFiLM3D(bottleneck_ch)
 
+        up_blocks = []
+        curr_ch = bottleneck_ch
+        for i in reversed(range(n_stages - 1)):
+            skip_ch = stage_out_channels[i]
+            out_ch = stage_out_channels[max(i - 1, 0)]
+            up_blocks.append(DecoderUpBlock3D(curr_ch, skip_ch, out_ch, dropout_p=dropout_p))
+            curr_ch = out_ch
+        self.up_blocks = nn.ModuleList(up_blocks)
+
+        finest_out_ch = curr_ch
         # Raw input skip refinement (from 4-channel x_t2 and x_t2 - x_t1 at full resolution)
         self.full_res_head = nn.Sequential(
-            nn.Conv3d(d0_ch + self.backbone.in_channels * 2, d0_ch, kernel_size=3, padding=1, bias=False),
-            nn.InstanceNorm3d(d0_ch, affine=True),
+            nn.Conv3d(finest_out_ch + self.backbone.in_channels * 2, finest_out_ch, kernel_size=3, padding=1, bias=False),
+            nn.InstanceNorm3d(finest_out_ch, affine=True),
             nn.LeakyReLU(0.1, inplace=True),
-            nn.Conv3d(d0_ch, 1, kernel_size=1),
+            nn.Conv3d(finest_out_ch, 1, kernel_size=1),
         )
 
     def forward_with_intermediates(
@@ -123,31 +153,31 @@ class SiameseLongitudinalUNet3D(nn.Module):
         feats_t1 = self.backbone.forward_features(x_t1)
         feats_t2 = self.backbone.forward_features(x_t2)
 
-        d0 = self.fuse0(feats_t1["f0"], feats_t2["f0"])
-        d1 = self.fuse1(feats_t1["f1"], feats_t2["f1"])
-        d2 = self.fuse2(feats_t1["f2"], feats_t2["f2"])
-        d3 = self.fuse3(feats_t1["f3"], feats_t2["f3"])
-        d4 = self.fuse4(feats_t1["f4"], feats_t2["f4"])
+        fused = [
+            fuse(feats_t1[key], feats_t2[key])
+            for fuse, key in zip(self.fuse_blocks, self.stage_keys)
+        ]
 
-        b = self.film_bottleneck(d4, delta_t)
+        b = self.film_bottleneck(fused[-1], delta_t)
 
-        u3 = self.up3(b, d3)
-        u2 = self.up2(u3, d2)
-        u1 = self.up1(u2, d1)
-        u0 = self.up0(u1, d0)
+        u = b
+        n_stages = len(self.stage_keys)
+        for step_idx, up_block in enumerate(self.up_blocks):
+            skip_idx = (n_stages - 2) - step_idx
+            u = up_block(u, fused[skip_idx])
 
-        if u0.shape[2:] != x_t2.shape[2:]:
-            u0 = F.interpolate(u0, size=x_t2.shape[2:], mode="trilinear", align_corners=False)
+        if u.shape[2:] != x_t2.shape[2:]:
+            u = F.interpolate(u, size=x_t2.shape[2:], mode="trilinear", align_corners=False)
 
         raw_skip = torch.cat([x_t2, x_t2 - x_t1], dim=1)
-        logits_t2 = self.full_res_head(torch.cat([u0, raw_skip], dim=1))
+        logits_t2 = self.full_res_head(torch.cat([u, raw_skip], dim=1))
 
-        # L2 norm of deep feature difference for interpretability visualization
-        f1_diff_norm = torch.norm(feats_t2["f1"] - feats_t1["f1"], p=2, dim=1, keepdim=True)
+        ref_key = self.stage_keys[min(1, n_stages - 1)]
+        f_diff_norm = torch.norm(feats_t2[ref_key] - feats_t1[ref_key], p=2, dim=1, keepdim=True)
 
         return {
             "logits_t2": logits_t2,
-            "feature_diff_norm": f1_diff_norm,
+            "feature_diff_norm": f_diff_norm,
             "bottleneck_diff": b,
         }
 

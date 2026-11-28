@@ -1,1 +1,1 @@
-"""3D MedicalNet backbone, Longitudinal SimCLR head, and Siamese Temporal-Difference 3D U-Net."""
+"""3D longitudinal MRI backbones (MedicalNet ResNet-18 & BraTS SegResNet), SimCLR head, and Siamese U-Net."""

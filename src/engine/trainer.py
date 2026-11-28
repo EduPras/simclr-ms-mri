@@ -27,6 +27,7 @@ def train_simclr_epoch(
 ) -> Dict[str, float]:
     """Run one epoch of Phase B Hybrid Longitudinal SimCLR pretraining."""
     model.train()
+    model.backbone.set_frozen_bn_eval()
     amp_enabled = use_amp and (device.type == "cuda")
     amp_dtype = get_amp_dtype(amp_dtype_str) if amp_enabled else torch.float32
     scaler = torch.amp.GradScaler("cuda", enabled=(amp_enabled and amp_dtype == torch.float16))

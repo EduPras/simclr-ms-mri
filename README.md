@@ -11,13 +11,13 @@ Given a pair of co-registered longitudinal brain MRI scans $(x_{t_1}, x_{t_2})$ 
 
 ## Key Architectural Highlights
 
-1. **3D Volumetric Patch Backbone with 4-Channel Weight Inflation (`src/models/backbone.py`)**
-   - Uses MONAI's pretrained **MedicalNet 3D ResNet-18** (`resnet18`, Med3D pretrained on 23 3D medical datasets).
-   - Adapts the 1-channel pretrained 3D stem (`conv1` shape `[64, 1, 7, 7, 7]`) to 4 MRI sequences (`[FLAIR, MPRAGE, T2, PD]`) via **Weight Inflation** ($W_{4\text{ch}} = \frac{1}{4}\text{repeat}(W_{1\text{ch}}, 4)$), preserving pretrained spatial filter statistics at initialization.
+1. **Modular 3D Volumetric Backbones (`src/models/backbones/`)**
+   - **MedicalNet 3D ResNet-18 (`medicalnet_resnet.py`):** Med3D pretrained on 23 3D medical datasets, adapted from 1 channel to 4 MRI sequences (`[FLAIR, MPRAGE, T2, PD]`) via **Weight Inflation** ($W_{4\text{ch}} = \frac{1}{4}\text{repeat}(W_{1\text{ch}}, 4)$).
+   - **BraTS SegResNet (`brats_segresnet.py`):** MONAI Model Zoo `brats_mri_segmentation` bundle natively pretrained on 4-channel 3D brain MRI (`[T1c, T1, T2, FLAIR]`) with `GroupNorm` and full-resolution `convInit` (reordered from ISBI via `channel_permutation: [3, 1, 2, 0]`).
 
 2. **Two-Phase Longitudinal Representation Learning**
-   - **Phase A (Frozen Pretrained Baseline):** Freezes 100% of the 3D MedicalNet encoder and trains the **Siamese Multi-Scale Temporal-Difference 3D U-Net Decoder** (`SiameseLongitudinalUNet3D`) using $[F^{(l)}_{t_2},\; F^{(l)}_{t_2} - F^{(l)}_{t_1},\; |F^{(l)}_{t_2} - F^{(l)}_{t_1}|]$ and **FiLM ($\Delta t$) time-interval conditioning**.
-   - **Phase B (Hybrid Longitudinal SimCLR + Auxiliary $\Delta t$ Head):** Fine-tunes `conv1`, `bn1`, and `layer4` on anatomically aligned $64^3$ foreground brain patch pairs across visits using **Patient-Masked NT-Xent Contrastive Loss** + an **Auxiliary Temporal Interval ($\Delta t$) Head** $h_\psi(z_{t_2} - z_{t_1}) \rightarrow \widehat{\Delta t}$ that prevents longitudinal lesion differences from collapsing to zero.
+   - **Phase A (Frozen Pretrained Baseline):** Freezes 100% of the backbone and trains the **Siamese Multi-Scale Temporal-Difference 3D U-Net Decoder** (`SiameseLongitudinalUNet3D`) using $[F^{(l)}_{t_2},\; F^{(l)}_{t_2} - F^{(l)}_{t_1},\; |F^{(l)}_{t_2} - F^{(l)}_{t_1}|]$ and **FiLM ($\Delta t$) time-interval conditioning**.
+   - **Phase B (Hybrid Longitudinal SimCLR + Auxiliary $\Delta t$ Head):** Fine-tunes deeper stages (`layer3`+`layer4` for ResNet-18, `down_layers.2`+`down_layers.3` for BraTS SegResNet) on anatomically aligned $64^3$ foreground brain patch pairs across visits using **Patient-Masked NT-Xent Contrastive Loss** + **Cross-Patient Hard Negatives + 3D Cutout** + an **Auxiliary Temporal Interval ($\Delta t$) Head** $h_\psi(z_{t_2} - z_{t_1}) \rightarrow \widehat{\Delta t}$.
 
 3. **Strict Zero-Leakage Patient-Level Validation (`src/data/isbi_dataset.py`)**
    - Implements **5-Fold Leave-One-Patient-Out Cross-Validation (LOPO-CV)** across the 5 labeled ISBI 2015 subjects (`training01`–`training05`).
@@ -36,15 +36,19 @@ Given a pair of co-registered longitudinal brain MRI scans $(x_{t_1}, x_{t_2})$ 
 ```text
 simclr-ms-mri/
 ├── configs/
-│   └── default.yaml                 # Centralized hyperparameters for Data, SimCLR, Decoder, and A100 runtime
+│   ├── default.yaml                 # Hyperparameters for MedicalNet 3D ResNet-18 pipeline
+│   └── brats_segresnet.yaml         # Hyperparameters for MONAI BraTS SegResNet pipeline
 ├── src/
 │   ├── data/
 │   │   ├── isbi_dataset.py          # Flexible ISBI 2015 NIfTI scanner, visit-pair builder, zero-leakage LOPO splits
 │   │   └── transforms.py            # Foreground Z-score normalization, aligned SimCLR & lesion-aware 3D patch samplers
 │   ├── models/
-│   │   ├── backbone.py              # 3D MedicalNet ResNet-18 with 4-channel weight inflation & phase freeze control
+│   │   ├── backbones/
+│   │   │   ├── base.py              # BaseLongitudinalBackbone interface
+│   │   │   ├── medicalnet_resnet.py # 3D MedicalNet ResNet-18 with 4-channel weight inflation
+│   │   │   └── brats_segresnet.py   # MONAI Model Zoo brats_mri_segmentation (SegResNet) wrapper
 │   │   ├── simclr.py                # LongitudinalSimCLR3D (MLP projection head + auxiliary Δt difference head)
-│   │   └── segmentation_decoder.py  # SiameseLongitudinalUNet3D with multi-scale differencing & FiLM(Δt) modulation
+│   │   └── segmentation_decoder.py  # Dynamic multi-scale SiameseLongitudinalUNet3D with FiLM(Δt) modulation
 │   ├── losses/
 │   │   ├── contrastive_loss.py      # PatientMaskedNTXentLoss & HybridLongitudinalSSLLoss
 │   │   └── segmentation_loss.py     # EvolutionWeightedDiceFocalLoss emphasizing dynamic lesion voxels
@@ -55,9 +59,11 @@ simclr-ms-mri/
 │       ├── config.py                # YAML configuration loader & deterministic seeding
 │       └── visualization.py         # Portfolio figures: 3D evolution maps, feature difference heatmaps, trajectories
 ├── notebooks/
-│   ├── 01_data_exploration.ipynb           # EDA, 4-modality orthoslices, lesion volume trajectories, inter-rater Dice
-│   ├── 02_phase_a_frozen_baseline.ipynb    # Phase A: Frozen MedicalNet + Siamese Temporal-Difference Decoder
-│   └── 03_phase_b_simclr_and_eval.ipynb    # Phase B: Hybrid Longitudinal SimCLR + Phase A vs. Phase B benchmark
+│   ├── 01_data_exploration.ipynb                 # EDA, 4-modality orthoslices, trajectories, inter-rater Dice
+│   ├── 02a_resnet18_phase_a_frozen.ipynb         # ResNet-18 Phase A: Frozen MedicalNet + Siamese Decoder
+│   ├── 02b_resnet18_phase_b_simclr.ipynb         # ResNet-18 Phase B: Longitudinal SimCLR + Benchmark
+│   ├── 03a_brats_segresnet_phase_a_frozen.ipynb  # BraTS SegResNet Phase A: Frozen BraTS + Siamese Decoder
+│   └── 03b_brats_segresnet_phase_b_simclr.ipynb  # BraTS SegResNet Phase B: Longitudinal SimCLR + Benchmark
 └── tests/
     └── test_pipeline.py             # Automated unit & integration tests on synthetic 3D volumes
 ```
@@ -73,10 +79,10 @@ pip install -e .
 pytest tests/test_pipeline.py -v
 ```
 
-### 2. Running in Google Colab Pro (A100 GPU)
+### 2. Running in Google Colab Pro
 1. Place the ISBI 2015 dataset under `/content/drive/MyDrive/masters/data` on Google Drive.
 2. Upload or clone this repository to `/content/drive/MyDrive/masters/simclr-ms-mri` (or clone directly from GitHub inside the notebook).
 3. Open and run the milestone notebooks in order:
    - `notebooks/01_data_exploration.ipynb`
-   - `notebooks/02_phase_a_frozen_baseline.ipynb`
-   - `notebooks/03_phase_b_simclr_and_eval.ipynb`
+   - `notebooks/02a_resnet18_phase_a_frozen.ipynb` & `02b_resnet18_phase_b_simclr.ipynb` (MedicalNet ResNet-18 track)
+   - `notebooks/03a_brats_segresnet_phase_a_frozen.ipynb` & `03b_brats_segresnet_phase_b_simclr.ipynb` (BraTS SegResNet track)

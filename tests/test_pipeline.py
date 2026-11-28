@@ -21,6 +21,7 @@ from src.data.transforms import (
     AlignedLongitudinalSimCLRDataset,
     InMemoryVolumeCache,
     LongitudinalSegmentationPatchDataset,
+    apply_simclr_3d_augmentation,
 )
 from src.engine.evaluator import (
     compute_evolution_breakdown,
@@ -30,7 +31,12 @@ from src.engine.evaluator import (
 from src.engine.trainer import train_segmentation_epoch, train_simclr_epoch
 from src.losses.contrastive_loss import HybridLongitudinalSSLLoss, PatientMaskedNTXentLoss
 from src.losses.segmentation_loss import EvolutionWeightedDiceFocalLoss
-from src.models.backbone import MedicalNet3DResNet18, inflate_conv3d_from_1ch
+from src.models.backbones import (
+    BraTSSegResNetBackbone,
+    MedicalNet3DResNet18,
+    build_backbone,
+    inflate_conv3d_from_1ch,
+)
 from src.models.segmentation_decoder import SiameseLongitudinalUNet3D
 from src.models.simclr import LongitudinalSimCLR3D
 from src.utils.config import load_config, set_deterministic_seed
@@ -134,6 +140,15 @@ def test_patient_masked_nt_xent_and_hybrid_ssl_loss() -> None:
     assert proj_t1.grad is not None and torch.all(torch.isfinite(proj_t1.grad))
 
 
+def test_simclr_3d_augmentation() -> None:
+    """Verify stronger 3D contrastive augmentation (gamma + cutout) preserves shape and finiteness."""
+    rng = np.random.default_rng(7)
+    patch = rng.normal(0.0, 1.0, size=(4, 32, 32, 32)).astype(np.float32)
+    aug = apply_simclr_3d_augmentation(patch, rng)
+    assert aug.shape == patch.shape
+    assert np.all(np.isfinite(aug))
+
+
 def test_end_to_end_simclr_and_segmentation_pipeline(synthetic_isbi_dir: Path) -> None:
     """Run 1 step of Phase B SimCLR, 1 step of Siamese 3D U-Net training, and full-volume 3D inference."""
     set_deterministic_seed(42)
@@ -159,12 +174,20 @@ def test_end_to_end_simclr_and_segmentation_pipeline(synthetic_isbi_dir: Path) -
         backbone=backbone,
         proj_hidden_dim=64,
         proj_out_dim=32,
-        unfreeze_layers=("conv1", "bn1", "layer4"),
+        unfreeze_layers=("layer3", "layer4"),
     ).to(device)
 
-    # Verify layer1-3 are frozen while conv1 and layer4 are trainable
+    # Verify conv1, layer1, layer2 are frozen while layer3 and layer4 are trainable
+    assert not any(p.requires_grad for p in simclr_model.backbone.backbone.conv1.parameters())
     assert not any(p.requires_grad for p in simclr_model.backbone.backbone.layer1.parameters())
+    assert not any(p.requires_grad for p in simclr_model.backbone.backbone.layer2.parameters())
+    assert any(p.requires_grad for p in simclr_model.backbone.backbone.layer3.parameters())
     assert any(p.requires_grad for p in simclr_model.backbone.backbone.layer4.parameters())
+
+    # Verify set_frozen_bn_eval puts frozen bn1 in eval mode after train()
+    simclr_model.train()
+    simclr_model.backbone.set_frozen_bn_eval()
+    assert not simclr_model.backbone.backbone.bn1.training
 
     ssl_criterion = HybridLongitudinalSSLLoss(temperature=0.1, lambda_delta_t=0.25)
     ssl_opt = torch.optim.AdamW([p for p in simclr_model.parameters() if p.requires_grad], lr=1e-3)
@@ -237,13 +260,65 @@ def test_end_to_end_simclr_and_segmentation_pipeline(synthetic_isbi_dir: Path) -
     assert 0.0 <= pair_metrics["t2_dice"] <= 1.0
 
 
+def test_brats_segresnet_backbone_and_pipeline(synthetic_isbi_dir: Path) -> None:
+    """Verify BraTS SegResNet config, channel permutation, SimCLR, and Siamese 3D U-Net forward."""
+    set_deterministic_seed(42)
+    cfg = load_config(PROJECT_ROOT / "configs" / "brats_segresnet.yaml")
+    assert cfg["backbone"]["model_name"] == "brats_segresnet"
+    assert cfg["backbone"]["channel_permutation"] == [3, 1, 2, 0]
+
+    device = torch.device("cpu")
+    patch_size = (32, 32, 32)
+    patient_visits = discover_isbi2015_visits(synthetic_isbi_dir)
+    split = get_lopo_fold_splits(patient_visits, fold_idx=0)
+    cache = InMemoryVolumeCache(enabled=True)
+
+    backbone = build_backbone({**cfg["backbone"], "pretrained": False})
+    assert isinstance(backbone, BraTSSegResNetBackbone)
+    assert backbone.embed_dim == 128
+
+    simclr_model = LongitudinalSimCLR3D(
+        backbone=backbone,
+        proj_hidden_dim=cfg["simclr"]["proj_hidden_dim"],
+        proj_out_dim=cfg["simclr"]["proj_out_dim"],
+        unfreeze_layers=cfg["backbone"]["unfreeze_layers_phase_b"],
+    ).to(device)
+    assert not any(p.requires_grad for p in simclr_model.backbone.backbone.down_layers[0].parameters())
+    assert any(p.requires_grad for p in simclr_model.backbone.backbone.down_layers[2].parameters())
+    assert any(p.requires_grad for p in simclr_model.backbone.backbone.down_layers[3].parameters())
+
+    seg_model = SiameseLongitudinalUNet3D(
+        backbone=backbone,
+        decoder_channels=tuple(cfg["segmentation"]["decoder_channels"]),
+        freeze_backbone=True,
+        dropout_p=cfg["segmentation"]["decoder_dropout"],
+    ).to(device)
+    val_pair = split.seg_val_pairs[0]
+    d1 = cache.get_visit_data(val_pair.visit_t1)
+    d2 = cache.get_visit_data(val_pair.visit_t2)
+    pred_out = predict_full_volume_pair(
+        model=seg_model,
+        vol_t1=d1["image"],
+        vol_t2=d2["image"],
+        delta_t_norm=val_pair.delta_t_norm,
+        device=device,
+        roi_size=patch_size,
+        sw_batch_size=2,
+        overlap=0.25,
+        use_amp=False,
+    )
+    assert pred_out["pred_mask_t2"].shape == (48, 48, 48)
+
+
 def test_notebooks_valid_json_and_python_syntax() -> None:
-    """Verify all 3 milestone Colab notebooks are valid nbformat v4 JSON and pass Python AST syntax checks."""
+    """Verify all 5 milestone Colab notebooks are valid nbformat v4 JSON and pass Python AST syntax checks."""
     nb_dir = PROJECT_ROOT / "notebooks"
     notebooks = [
         nb_dir / "01_data_exploration.ipynb",
-        nb_dir / "02_phase_a_frozen_baseline.ipynb",
-        nb_dir / "03_phase_b_simclr_and_eval.ipynb",
+        nb_dir / "02a_resnet18_phase_a_frozen.ipynb",
+        nb_dir / "02b_resnet18_phase_b_simclr.ipynb",
+        nb_dir / "03a_brats_segresnet_phase_a_frozen.ipynb",
+        nb_dir / "03b_brats_segresnet_phase_b_simclr.ipynb",
     ]
     for nb_path in notebooks:
         assert nb_path.exists(), f"Missing notebook: {nb_path}"

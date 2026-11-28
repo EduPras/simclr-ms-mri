@@ -174,6 +174,44 @@ def apply_intensity_augmentation(patch: np.ndarray, rng: np.random.Generator) ->
     return aug
 
 
+def apply_simclr_3d_augmentation(patch: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Stronger 3D contrastive augmentation (intensity, gamma contrast, noise, and 3D Cutout).
+
+    Prevents SimCLR from solving the longitudinal matching task via low-level intensity
+    or raw voxel template shortcuts.
+    """
+    aug = patch.copy()
+    fg = np.any(np.abs(aug) > 1e-6, axis=0)
+    if np.any(fg):
+        for c in range(aug.shape[0]):
+            scale = float(rng.uniform(0.80, 1.20))
+            shift = float(rng.uniform(-0.15, 0.15))
+            gamma = float(rng.uniform(0.75, 1.35))
+            ch = aug[c] * scale + shift
+            ch = np.sign(ch) * (np.abs(ch) ** gamma)
+            noise = rng.normal(0.0, 0.06, size=ch.shape).astype(np.float32)
+            ch = ch + noise
+            aug[c] = np.where(fg, ch, 0.0)
+
+    # Random 3D Cutout / Coarse Dropout applied independently per view
+    if rng.random() < 0.8:
+        _, ph, pw, pd = aug.shape
+        min_side = min(ph, pw, pd)
+        low = max(4, min_side // 5)
+        high = max(low + 1, max(6, min_side // 3) + 1)
+        n_holes = int(rng.integers(2, 5))
+        for _ in range(n_holes):
+            hx = int(rng.integers(low, high))
+            hy = int(rng.integers(low, high))
+            hz = int(rng.integers(low, high))
+            x0 = int(rng.integers(0, max(1, ph - hx + 1)))
+            y0 = int(rng.integers(0, max(1, pw - hy + 1)))
+            z0 = int(rng.integers(0, max(1, pd - hz + 1)))
+            aug[:, x0 : x0 + hx, y0 : y0 + hy, z0 : z0 + hz] = 0.0
+
+    return aug
+
+
 class AlignedLongitudinalSimCLRDataset(Dataset):
     """Samples anatomically aligned 3D foreground patches (p_t1, p_t2) from longitudinal visit pairs."""
 
@@ -183,7 +221,8 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
         volume_cache: InMemoryVolumeCache,
         patch_size: Tuple[int, int, int] = (64, 64, 64),
         patches_per_pair: int = 16,
-        max_spatial_jitter: int = 2,
+        max_spatial_jitter: int = 6,
+        hard_neg_anchor_prob: float = 0.75,
         augment: bool = True,
     ) -> None:
         self.pairs = list(pairs)
@@ -191,6 +230,7 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
         self.patch_size = tuple(patch_size)
         self.patches_per_pair = int(patches_per_pair)
         self.max_spatial_jitter = int(max_spatial_jitter)
+        self.hard_neg_anchor_prob = float(hard_neg_anchor_prob)
         self.augment = augment
 
         all_Patients = sorted({p.patient_id for p in self.pairs})
@@ -198,6 +238,31 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
 
     def __len__(self) -> int:
         return len(self.pairs) * self.patches_per_pair
+
+    def _sample_canonical_anchor_center(
+        self,
+        fg_coords: np.ndarray,
+        vol_shape: Tuple[int, int, int],
+        rng: np.random.Generator,
+    ) -> Tuple[int, int, int]:
+        """Sample from 4 canonical periventricular/white-matter zones for hard-negative mining."""
+        mins = fg_coords.min(axis=0)
+        maxs = fg_coords.max(axis=0)
+        spans = np.maximum(maxs - mins, 1)
+        mid = (mins + maxs) * 0.5
+
+        offsets = (
+            (-0.15, -0.15, 0.0),
+            (0.15, -0.15, 0.0),
+            (-0.15, 0.15, 0.0),
+            (0.15, 0.15, 0.0),
+        )
+        ox, oy, oz = offsets[int(rng.integers(0, len(offsets)))]
+        jitter = rng.uniform(-0.12, 0.12, size=3) * spans
+        cx = int(np.clip(round(mid[0] + ox * spans[0] + jitter[0]), 0, vol_shape[0] - 1))
+        cy = int(np.clip(round(mid[1] + oy * spans[1] + jitter[1]), 0, vol_shape[1] - 1))
+        cz = int(np.clip(round(mid[2] + oz * spans[2] + jitter[2]), 0, vol_shape[2] - 1))
+        return (cx, cy, cz)
 
     def __getitem__(self, index: int) -> Dict[str, torch.Tensor]:
         pair_idx = index // self.patches_per_pair
@@ -208,7 +273,12 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
 
         rng = np.random.default_rng()
         fg_coords = data_t1["fg_coords"]
-        center_t1 = tuple(int(v) for v in fg_coords[int(rng.integers(0, len(fg_coords)))])
+        if rng.random() < self.hard_neg_anchor_prob:
+            center_t1 = self._sample_canonical_anchor_center(
+                fg_coords, data_t1["image"].shape[1:], rng
+            )
+        else:
+            center_t1 = tuple(int(v) for v in fg_coords[int(rng.integers(0, len(fg_coords)))])
 
         if self.augment and self.max_spatial_jitter > 0:
             jitter = rng.integers(-self.max_spatial_jitter, self.max_spatial_jitter + 1, size=3)
@@ -224,8 +294,13 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
         p_t2 = extract_3d_patch_with_pad(data_t2["image"], center_t2, self.patch_size)
 
         if self.augment:
-            p_t1 = apply_intensity_augmentation(p_t1, rng)
-            p_t2 = apply_intensity_augmentation(p_t2, rng)
+            p_t1 = apply_simclr_3d_augmentation(p_t1, rng)
+            p_t2 = apply_simclr_3d_augmentation(p_t2, rng)
+            # Synchronous random axial 90-degree rotation
+            k_rot = int(rng.integers(0, 4))
+            if k_rot > 0:
+                p_t1 = np.rot90(p_t1, k=k_rot, axes=(1, 2)).copy()
+                p_t2 = np.rot90(p_t2, k=k_rot, axes=(1, 2)).copy()
             # Identical random 3D flips applied synchronously to both timepoints
             for axis in (1, 2, 3):
                 if rng.random() < 0.5:
@@ -287,6 +362,12 @@ class LongitudinalSegmentationPatchDataset(Dataset):
         if self.augment:
             p_t1 = apply_intensity_augmentation(p_t1, rng)
             p_t2 = apply_intensity_augmentation(p_t2, rng)
+            k_rot = int(rng.integers(0, 4))
+            if k_rot > 0:
+                p_t1 = np.rot90(p_t1, k=k_rot, axes=(1, 2)).copy()
+                p_t2 = np.rot90(p_t2, k=k_rot, axes=(1, 2)).copy()
+                m_t1 = np.rot90(m_t1, k=k_rot, axes=(1, 2)).copy()
+                m_t2 = np.rot90(m_t2, k=k_rot, axes=(1, 2)).copy()
             for axis in (1, 2, 3):
                 if rng.random() < 0.5:
                     p_t1 = np.flip(p_t1, axis=axis).copy()

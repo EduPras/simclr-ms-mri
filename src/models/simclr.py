@@ -2,45 +2,46 @@
 
 from __future__ import annotations
 
-from typing import Dict, Sequence
+from typing import Dict, Optional, Sequence
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from src.models.backbone import MedicalNet3DResNet18
+from src.models.backbones import BaseLongitudinalBackbone
 
 
 class LongitudinalSimCLR3D(nn.Module):
     """3D Longitudinal SimCLR with nonlinear projection head and auxiliary Δt difference head.
 
-    - Projection Head g_phi(z_t): Maps 512-D pooled backbone features to L2-normalized
-      128-D contrastive space for Patient-Masked NT-Xent loss.
+    - Projection Head g_phi(z_t): Maps pooled backbone features (`backbone.embed_dim`) to
+      L2-normalized contrastive space for Patient-Masked NT-Xent loss.
     - Auxiliary Temporal Head h_psi([z_t2 - z_t1, |z_t2 - z_t1|]): Predicts normalized
       time interval Δt = (t_2 - t_1) / 4.0 to prevent z_t2 - z_t1 from collapsing to zero.
     """
 
     def __init__(
         self,
-        backbone: MedicalNet3DResNet18,
-        embed_dim: int = 512,
+        backbone: BaseLongitudinalBackbone,
+        embed_dim: Optional[int] = None,
         proj_hidden_dim: int = 256,
         proj_out_dim: int = 128,
-        unfreeze_layers: Sequence[str] = ("conv1", "bn1", "layer4"),
+        unfreeze_layers: Optional[Sequence[str]] = None,
     ) -> None:
         super().__init__()
         self.backbone = backbone
+        resolved_embed_dim = int(embed_dim) if embed_dim is not None else int(backbone.embed_dim)
         self.backbone.configure_phase_b_unfreezing(unfreeze_layers)
 
         self.projection_head = nn.Sequential(
-            nn.Linear(embed_dim, proj_hidden_dim, bias=False),
+            nn.Linear(resolved_embed_dim, proj_hidden_dim, bias=False),
             nn.BatchNorm1d(proj_hidden_dim),
             nn.ReLU(inplace=True),
             nn.Linear(proj_hidden_dim, proj_out_dim, bias=True),
         )
 
         self.temporal_delta_head = nn.Sequential(
-            nn.Linear(embed_dim * 2, proj_hidden_dim),
+            nn.Linear(resolved_embed_dim * 2, proj_hidden_dim),
             nn.LayerNorm(proj_hidden_dim),
             nn.GELU(),
             nn.Linear(proj_hidden_dim, 1),

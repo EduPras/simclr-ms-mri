@@ -1,0 +1,55 @@
+project:
+  name: "simclr-ms-mri"
+  seed: 42
+  output_dir: "/content/drive/MyDrive/masters/simclr-ms-mri/outputs/brats_segresnet"
+
+data:
+  root_dir: "/content/drive/MyDrive/masters/data"
+  modalities: ["flair", "mprage", "t2", "pd"]
+  target_rater: "mask1"          # Options: "mask1", "mask2", "union", "intersection"
+  patch_size: [64, 64, 64]
+  patches_per_pair_simclr: 16    # Sampled foreground 64^3 patch pairs per visit pair per epoch
+  patches_per_pair_seg: 16       # Sampled lesion-enriched 64^3 patch pairs per visit pair per epoch
+  pos_neg_ratio: 3.0             # Ratio of lesion/change-centered patches to random brain patches
+  max_spatial_jitter: 6          # Max voxel jitter (+/-) between t1 and t2 patches during SimCLR
+  max_time_gap_norm: 4.0         # Normalization divisor for Δt = (t_2 - t_1) / 4.0
+  cache_rate: 1.0
+  num_workers: 4
+
+backbone:
+  model_name: "brats_segresnet"
+  pretrained: true
+  in_channels: 4
+  bundle_dir: "/content/monai_bundles"
+  # Reorder ISBI [FLAIR, MPRAGE, T2, PD] -> [PD, MPRAGE(T1), T2, FLAIR] for BraTS [T1c, T1, T2, FLAIR]
+  channel_permutation: [3, 1, 2, 0]
+  unfreeze_layers_phase_b: ["down_layers.2", "down_layers.3"]
+
+simclr:
+  batch_size: 64
+  epochs: 40
+  lr: 5.0e-5
+  weight_decay: 1.0e-4
+  temperature: 0.15
+  proj_hidden_dim: 128
+  proj_out_dim: 64
+  lambda_delta_t: 0.5
+  use_amp: true
+  amp_dtype: "bfloat16"
+
+segmentation:
+  batch_size: 32
+  epochs: 50
+  lr_decoder: 1.0e-3
+  lr_encoder_finetune: 0.0
+  weight_decay: 5.0e-4
+  decoder_channels: [128, 64, 32]
+  decoder_dropout: 0.1
+  dice_weight: 1.0
+  focal_weight: 1.0
+  change_voxel_weight: 2.0
+  threshold: 0.5
+  sw_batch_size: 16
+  sw_overlap: 0.5
+  use_amp: true
+  amp_dtype: "bfloat16"

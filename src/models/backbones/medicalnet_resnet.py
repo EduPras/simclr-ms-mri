@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Dict, Iterable, Sequence
+from typing import Dict, Sequence
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from monai.networks.nets import resnet18
+
+from src.models.backbones.base import BaseLongitudinalBackbone
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +45,7 @@ def inflate_conv3d_from_1ch(conv1_1ch: nn.Conv3d, in_channels: int = 4) -> nn.Co
     return new_conv
 
 
-class MedicalNet3DResNet18(nn.Module):
+class MedicalNet3DResNet18(BaseLongitudinalBackbone):
     """Multi-scale 3D ResNet-18 backbone initialized from MONAI MedicalNet (Med3D 23-datasets)."""
 
     FEATURE_CHANNELS = {
@@ -58,10 +60,12 @@ class MedicalNet3DResNet18(nn.Module):
         self,
         in_channels: int = 4,
         pretrained: bool = True,
-        allow_offline_fallback: bool = True,
+        allow_offline_fallback: bool = False,
     ) -> None:
         super().__init__()
         self.in_channels = in_channels
+        self.embed_dim = 512
+        self.feature_channels = dict(self.FEATURE_CHANNELS)
         self.pretrained_loaded = False
 
         if pretrained:
@@ -72,7 +76,7 @@ class MedicalNet3DResNet18(nn.Module):
                     n_input_channels=1,
                     feed_forward=False,
                     shortcut_type="A",
-                    bias_downsample=False,
+                    bias_downsample=True,
                 )
                 self.pretrained_loaded = True
             except Exception as exc:
@@ -88,7 +92,7 @@ class MedicalNet3DResNet18(nn.Module):
                     n_input_channels=1,
                     feed_forward=False,
                     shortcut_type="A",
-                    bias_downsample=False,
+                    bias_downsample=True,
                 )
         else:
             base = resnet18(
@@ -97,7 +101,7 @@ class MedicalNet3DResNet18(nn.Module):
                 n_input_channels=1,
                 feed_forward=False,
                 shortcut_type="A",
-                bias_downsample=False,
+                bias_downsample=True,
             )
 
         base.conv1 = inflate_conv3d_from_1ch(base.conv1, in_channels=in_channels)
@@ -123,30 +127,14 @@ class MedicalNet3DResNet18(nn.Module):
             "pooled": pooled,
         }
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Return globally pooled 512-D 3D representation."""
-        return self.forward_features(x)["pooled"]
-
-    def freeze_all(self) -> None:
-        """Freeze 100% of backbone parameters (Phase A Frozen Baseline)."""
-        for param in self.backbone.parameters():
-            param.requires_grad = False
-
     def configure_phase_b_unfreezing(
         self,
-        unfreeze_layers: Sequence[str] = ("conv1", "bn1", "layer4"),
+        unfreeze_layers: Sequence[str] | None = None,
     ) -> None:
-        """Freeze early anatomical edge layers (layer1-3) and unfreeze specified layers for Phase B."""
+        """Freeze early anatomical edge layers (conv1/bn1/layer1-2) and unfreeze specified layers."""
+        targets = unfreeze_layers if unfreeze_layers is not None else ("layer3", "layer4")
         self.freeze_all()
-        for layer_name in unfreeze_layers:
-            module = getattr(self.backbone, layer_name, None)
-            if module is None:
-                raise ValueError(f"Backbone has no submodule named '{layer_name}'.")
+        for layer_name in targets:
+            module = self._resolve_submodule(self.backbone, layer_name)
             for param in module.parameters():
                 param.requires_grad = True
-
-    def count_trainable_parameters(self) -> Dict[str, int]:
-        """Return counts of trainable and total parameters in the backbone."""
-        total = sum(p.numel() for p in self.parameters())
-        trainable = sum(p.numel() for p in self.parameters() if p.requires_grad)
-        return {"trainable": trainable, "total": total}
