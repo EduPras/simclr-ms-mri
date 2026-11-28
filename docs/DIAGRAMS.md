@@ -1,7 +1,7 @@
 # Architecture Diagrams: Longitudinal MS Brain MRI Pipeline
 
 This document presents the visual architecture of `simclr-ms-mri` at two levels:
-1. **Publication-Grade High-DPI Figures** (rendered from SVG with real cropped ISBI 2015 MRI slices via [`scripts/generate_diagrams.py`](../scripts/generate_diagrams.py))
+1. **Publication-Grade LaTeX TikZ Figures** (compiled from standalone TikZ sources [`docs/figures/tikz/`](figures/tikz/) with real cropped ISBI 2015 MRI slices to vector PDF/SVG and 300-DPI PNG via [`scripts/generate_diagrams.py`](../scripts/generate_diagrams.py))
 2. **Interactive Colored Mermaid Diagrams** (text-based fallbacks for quick reading in any Markdown viewer)
 
 ---

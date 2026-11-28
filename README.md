@@ -56,9 +56,9 @@ simclr-ms-mri/
 ├── docs/
 │   ├── DIAGRAMS.md                  # Visual architecture diagrams (PNG + colored Mermaid fallbacks)
 │   ├── THEORY_AND_RESULTS.md        # Mathematical theory, notebook walkthrough & Fold 0 diagnostics
-│   └── figures/                     # Publication-grade SVG/PNG figures & real MRI slice assets
+│   └── figures/                     # LaTeX TikZ sources (tikz/), vector PDF/SVG & 300-DPI PNG figures
 ├── scripts/
-│   └── generate_diagrams.py         # Reproducible SVG + 2x Retina PNG diagram generator
+│   └── generate_diagrams.py         # Compiles LaTeX TikZ diagrams (pdflatex -> PDF, 300-DPI PNG, SVG)
 ├── src/
 │   ├── data/
 │   │   ├── isbi_dataset.py          # Flexible ISBI 2015 NIfTI scanner, visit-pair builder, zero-leakage LOPO splits

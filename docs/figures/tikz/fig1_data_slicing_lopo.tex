@@ -1,0 +1,140 @@
+\documentclass[tikz,border=10pt]{standalone}
+\input{tikz_macros.tex}
+
+\begin{document}
+\begin{tikzpicture}[x=1cm, y=1cm]
+
+  % =========================================================================
+  % (a) 4-MODALITY 3D MRI VOLUME & FOREGROUND Z-SCORE NORMALIZATION
+  % =========================================================================
+  \node[font=\footnotesize\bfseries] at (2.35, 4.70) {$X_t \in \mathbb{R}^{4 \times 181 \times 217 \times 181}$ ($1\,\text{mm}^3$ MNI)};
+
+  % Depth guide lines behind cascaded 4-modality slices
+  \draw[densely dotted, draw=linegray, line width=0.6pt] (0.25, 2.75) -- (1.60, 3.80);
+  \draw[densely dotted, draw=linegray, line width=0.6pt] (2.40, 0.35) -- (3.75, 1.40);
+
+  % Cascaded 4 real MRI slices (back-to-front: PD-w, T2-w, MPRAGE, FLAIR)
+  \node[imgframe, draw=pdviolet, line width=0.95pt] (s_pd) at (2.67, 2.60)
+    {\includegraphics[width=2.05cm,height=2.30cm]{../assets/pdw.png}};
+  \node[imgframe, draw=sslteal, line width=0.95pt] (s_t2) at (2.22, 2.25)
+    {\includegraphics[width=2.05cm,height=2.30cm]{../assets/t2w.png}};
+  \node[imgframe, draw=encblue, line width=0.95pt] (s_t1) at (1.77, 1.90)
+    {\includegraphics[width=2.05cm,height=2.30cm]{../assets/mprage.png}};
+  \node[imgframe, draw=evolred, line width=1.05pt] (s_fl) at (1.32, 1.55)
+    {\includegraphics[width=2.05cm,height=2.30cm]{../assets/flair.png}};
+
+  % Clean modality callouts to the right of the stack
+  \node[font=\scriptsize\bfseries, color=pdviolet, anchor=west] (lbl_pd) at (4.10, 3.45) {PD-w};
+  \node[font=\scriptsize\bfseries, color=sslteal, anchor=west]  (lbl_t2) at (4.10, 2.90) {T2-w};
+  \node[font=\scriptsize\bfseries, color=encblue, anchor=west]  (lbl_t1) at (4.10, 2.35) {MPRAGE ($T_1$)};
+  \node[font=\scriptsize\bfseries, color=evolred, anchor=west]  (lbl_fl) at (4.10, 1.80) {FLAIR};
+
+  \draw[pdviolet, line width=0.55pt] (s_pd.east) -- (lbl_pd.west);
+  \draw[sslteal,  line width=0.55pt] ($(s_t2.east)+(0,0.22)$) -- (lbl_t2.west);
+  \draw[encblue,  line width=0.55pt] ($(s_t1.east)+(0,0.05)$) -- (lbl_t1.west);
+  \draw[evolred,  line width=0.55pt] ($(s_fl.east)+(0,-0.05)$) -- (lbl_fl.west);
+
+  % Arrow down to Z-Score Normalization math block
+  \draw[flowblue] (2.35, 0.30) -- (2.35, -0.30);
+
+  \node[bluebox, text width=5.35cm] (znorm) at (2.65, -1.30) {%
+    {\footnotesize\bfseries Foreground Z-Score ($\forall c \in \{1..4\}$)}\\[3pt]
+    $\displaystyle \tilde{I}_c(v) = \frac{I_c(v) - \mu_{c,\Omega}}{\sigma_{c,\Omega} + \epsilon}, \quad v \in \Omega$\\[3pt]
+    {\scriptsize $\Omega = \{v : \exists c,\, |I_c(v)|\!>\!0\}$;\; $\tilde{I}_c=0$ outside $\Omega$}
+  };
+
+  \node[subcap] at (2.65, -2.85) {(a) 4-Modality 3D MRI \& Normalization};
+
+  % Transition arrow (a) -> (b)
+  \draw[flow] (5.65, 1.15) -- (6.65, 1.15);
+
+  % =========================================================================
+  % (b) COMBINATORIAL FORWARD PAIRS & ZERO-LEAKAGE LOPO PARTITION
+  % =========================================================================
+  \begin{scope}[on background layer]
+    \draw[groupbox] (6.85, 1.45) rectangle (14.85, 4.95);
+  \end{scope}
+  \node[font=\footnotesize\bfseries] at (10.85, 4.62) {Ordered Longitudinal Pairs $(t_i, t_j),\; i < j \;\; \big[\binom{T_p}{2}\text{ pairs}\big]$};
+
+  % Visit nodes
+  \node[circle, fill=ink, text=white, font=\footnotesize\bfseries, minimum size=6.6mm, inner sep=0pt] (v1) at (7.75, 2.35) {$t_1$};
+  \node[circle, fill=ink, text=white, font=\footnotesize\bfseries, minimum size=6.6mm, inner sep=0pt] (v2) at (9.82, 2.35) {$t_2$};
+  \node[circle, fill=ink, text=white, font=\footnotesize\bfseries, minimum size=6.6mm, inner sep=0pt] (v3) at (11.88, 2.35) {$t_3$};
+  \node[circle, fill=ink, text=white, font=\footnotesize\bfseries, minimum size=6.6mm, inner sep=0pt] (v4) at (13.95, 2.35) {$t_4$};
+
+  % Consecutive Δt=1 arcs
+  \draw[flowteal] (v1) -- node[below=1.5pt, font=\scriptsize, color=sslteal] {$\Delta t\!=\!1$} (v2);
+  \draw[flowteal] (v2) -- node[below=1.5pt, font=\scriptsize, color=sslteal] {$\Delta t\!=\!1$} (v3);
+  \draw[flowteal] (v3) -- node[below=1.5pt, font=\scriptsize, color=sslteal] {$\Delta t\!=\!1$} (v4);
+
+  % Multi-step Δt=2 and Δt=3 arcs
+  \draw[flowblue, densely dashed] (v1.north east) to[bend left=25] (v3.north west);
+  \draw[flowblue, densely dashed] (v2.north east) to[bend left=25] node[above=0.5pt, font=\scriptsize, color=encblue, pos=0.62] {$\Delta t\!=\!2$} (v4.north west);
+  \draw[flowamber] (v1.north) to[bend left=33] node[above=1.5pt, font=\scriptsize\bfseries, color=dtamber] {$\Delta t\!=\!3 \;\; (\Delta t_{\text{norm}} = (t_j - t_i)/4)$} (v4.north);
+
+  \node[notelbl] at (10.85, 1.70) {19 subjects $\cdot$ 82 sessions $\;\Rightarrow\;$ \textbf{139 forward pairs}};
+
+  % Arrow down to LOPO split
+  \draw[flow] (10.85, 1.45) -- (10.85, 1.02);
+
+  % Patient-Disjoint 5-Fold LOPO Partition (bounded width = 7.5cm inside 6.85..14.85)
+  \node[tealbox, text width=7.55cm] (p_ssl) at (10.85, 0.45) {%
+    {\footnotesize\bfseries Phase B SimCLR Pool:} {\scriptsize $14\text{ test}\!+\!4\text{ train} = \mathbf{18\text{ subj.}}$ ($133$ pairs, \emph{no masks})}
+  };
+  \node[bluebox, text width=7.55cm] (p_seg) at (10.85, -0.58) {%
+    {\footnotesize\bfseries Supervised Train Pool:} {\scriptsize $\mathbf{4\text{ labeled subj.}}$ (\texttt{training02--05}, $28$ pairs)}
+  };
+  \node[redbox, text width=7.55cm] (p_val) at (10.85, -1.72) {%
+    {\footnotesize\bfseries Held-Out Eval:} {\scriptsize $\mathbf{1\text{ subj.}}$ (\texttt{training01}, $6$ pairs, $0\%$ leak)\\[-1pt]
+    Human Inter-Rater Ceiling (Rater 1 vs.\ 2) $= 0.734$ Dice}
+  };
+
+  \node[subcap] at (10.85, -2.85) {(b) Forward Pairing \& Zero-Leakage 5-Fold LOPO};
+
+  % Transition arrow (b) -> (c)
+  \draw[flow] (15.00, 1.15) -- (16.00, 1.15);
+
+  % =========================================================================
+  % (c) SYNCHRONOUS 64x64x64 3D PATCH SLICING
+  % =========================================================================
+  % Visit t1 slice + wireframe 64^3 cube
+  \node[imgframe] (im_t1) at (17.75, 2.65)
+    {\includegraphics[width=2.35cm,height=2.75cm]{../assets/visit_t1_mask.png}};
+  \node[font=\footnotesize\bfseries] at (17.75, 4.35) {Visit $t_1$ ($\tilde{X}_{t_1}$)};
+  \draw[dtamber, fill=dtamber!20, fill opacity=0.28, line width=0.95pt] (17.63, 2.35) rectangle (18.43, 3.15);
+  \draw[dtamber!85!white, densely dashed, line width=0.7pt] (17.79, 2.51) rectangle (18.59, 3.31);
+  \draw[dtamber, line width=0.65pt] (17.63,2.35)--(17.79,2.51) (18.43,2.35)--(18.59,2.51) (17.63,3.15)--(17.79,3.31) (18.43,3.15)--(18.59,3.31);
+
+  % Visit t2 slice + wireframe 64^3 cube
+  \node[imgframe] (im_t2) at (20.95, 2.65)
+    {\includegraphics[width=2.35cm,height=2.75cm]{../assets/visit_t2_flair.png}};
+  \node[font=\footnotesize\bfseries] at (20.95, 4.35) {Visit $t_2$ ($\tilde{X}_{t_2}$)};
+  \draw[dtamber, fill=dtamber!20, fill opacity=0.28, line width=0.95pt] (20.83, 2.35) rectangle (21.63, 3.15);
+  \draw[dtamber!85!white, densely dashed, line width=0.7pt] (20.99, 2.51) rectangle (21.79, 3.31);
+  \draw[dtamber, line width=0.65pt] (20.83,2.35)--(20.99,2.51) (21.63,2.35)--(21.79,2.51) (20.83,3.15)--(20.99,3.31) (21.63,3.15)--(21.79,3.31);
+
+  % Curly brace under aligned pair
+  \draw[decorate, decoration={brace, mirror, amplitude=5pt}, line width=0.75pt, draw=dtamber!90!black]
+    (16.50, 1.05) -- (22.20, 1.05)
+    node[midway, below=6pt, amberbox, font=\scriptsize\bfseries] (crop_lbl)
+    {Aligned MNI crop $(x,y,z) \;\to\; p_{t_1}, p_{t_2} \in \mathbb{R}^{4 \times 64^3}$};
+
+  % Branch to two patch samplers
+  \node[tealbox, text width=2.85cm] (s_ssl) at (17.65, -1.30) {%
+    {\scriptsize\bfseries SSL Patch Sampler}\\[2pt]
+    {\scriptsize 4 MNI \mbox{anchors} ($\pm 6\text{ mm}$)}\\[1pt]
+    {\scriptsize 3D Cutout, $\gamma$, $\text{Rot}_{90^\circ}$}
+  };
+  \node[bluebox, text width=2.85cm] (s_seg) at (21.05, -1.30) {%
+    {\scriptsize\bfseries Seg Patch Sampler}\\[2pt]
+    {\scriptsize $3\!:\!1$ lesion / brain fg}\\[1pt]
+    {\scriptsize Sync $\text{Rot}_{90^\circ}$ \& 3D flips}
+  };
+
+  \draw[flowteal] (crop_lbl.south) -| (s_ssl.north);
+  \draw[flowblue] (crop_lbl.south) -| (s_seg.north);
+
+  \node[subcap] at (19.35, -2.85) {(c) Synchronous $64^3$ Volumetric Slicing};
+
+\end{tikzpicture}
+\end{document}

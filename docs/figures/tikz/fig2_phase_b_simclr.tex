@@ -1,0 +1,148 @@
+\documentclass[tikz,border=10pt]{standalone}
+\input{tikz_macros.tex}
+
+\begin{document}
+\begin{tikzpicture}[x=1cm, y=1cm]
+
+  % =========================================================================
+  % 1. AUGMENTED 64^3 PATCH PAIR + 3D CUTOUT
+  % =========================================================================
+  \node[imgframe, draw=sslteal, line width=0.95pt] (p1) at (1.20, 1.85)
+    {\includegraphics[width=2.10cm,height=2.10cm]{../assets/patch_t1.png}};
+  \filldraw[fill=ink!92, draw=white, densely dashed, line width=0.5pt] (0.52, 2.02) rectangle (0.98, 2.48);
+  \filldraw[fill=ink!92, draw=white, densely dashed, line width=0.5pt] (1.42, 1.15) rectangle (1.92, 1.58);
+  \node[font=\footnotesize\bfseries] at (1.20, 3.22) {$p_{t_1} \sim \mathcal{T}_{\text{3D}}(\tilde{X}_{t_1})$};
+
+  \node[amberbox, font=\scriptsize] at (1.20, 0.00) {%
+    \textbf{Hard Negatives:}\\
+    Same MNI anchor zone,\\[-1pt]
+    different patients
+  };
+
+  \node[imgframe, draw=sslteal, line width=0.95pt] (p2) at (1.20, -1.85)
+    {\includegraphics[width=2.10cm,height=2.10cm]{../assets/patch_t2.png}};
+  \filldraw[fill=ink!92, draw=white, densely dashed, line width=0.5pt] (1.35, -1.55) rectangle (1.85, -1.05);
+  \filldraw[fill=ink!92, draw=white, densely dashed, line width=0.5pt] (0.55, -2.52) rectangle (1.02, -2.06);
+  \node[font=\footnotesize\bfseries] at (1.20, -3.22) {$p_{t_2} \sim \mathcal{T}_{\text{3D}}(\tilde{X}_{t_2})$};
+
+  \draw[flowteal] (p1.east) -- (3.35, 1.85);
+  \draw[flowteal] (p2.east) -- (3.35, -1.85);
+
+  % =========================================================================
+  % 2. SIAMESE 3D ENCODER CUBOID PYRAMID (FROZEN EARLY + UNFROZEN DEEP)
+  % =========================================================================
+  \begin{scope}[on background layer]
+    \draw[groupbox] (3.00, -3.85) rectangle (10.00, 3.55);
+  \end{scope}
+  \node[font=\footnotesize\bfseries] at (6.50, 3.18) {Shared 3D Encoder $f_\theta$ (Selective Unfreezing)};
+
+  % --- Top Stream (t1) 3D CNN Cuboids ---
+  \drawcuboid{3.50}{1.85}{0.24}{1.80}{0.20}{0.16}{encfill}{encblue}
+  \drawcuboid{4.35}{1.85}{0.34}{1.40}{0.20}{0.16}{encfill}{encblue}
+  \draw[flow] (4.92, 1.85) -- (5.45, 1.85);
+  \drawcuboid{5.55}{1.85}{0.46}{1.05}{0.20}{0.16}{sslfill}{sslteal}
+  \drawcuboid{6.60}{1.85}{0.64}{0.76}{0.20}{0.16}{sslfill}{sslteal}
+
+  \draw[flowteal] (7.52, 1.85) -- node[above=1pt, font=\scriptsize] {GAP} (8.45, 1.85);
+  \node[tealbox, minimum width=1.08cm, minimum height=1.25cm, font=\footnotesize\bfseries] (z1) at (9.08, 1.85) {$z_{t_1}$\\[2pt]{\scriptsize $\mathbb{R}^d$}};
+
+  % --- Bottom Stream (t2) 3D CNN Cuboids ---
+  \drawcuboid{3.50}{-1.85}{0.24}{1.80}{0.20}{0.16}{encfill}{encblue}
+  \drawcuboid{4.35}{-1.85}{0.34}{1.40}{0.20}{0.16}{encfill}{encblue}
+  \draw[flow] (4.92, -1.85) -- (5.45, -1.85);
+  \drawcuboid{5.55}{-1.85}{0.46}{1.05}{0.20}{0.16}{sslfill}{sslteal}
+  \drawcuboid{6.60}{-1.85}{0.64}{0.76}{0.20}{0.16}{sslfill}{sslteal}
+
+  \draw[flowteal] (7.52, -1.85) -- node[above=1pt, font=\scriptsize] {GAP} (8.45, -1.85);
+  \node[tealbox, minimum width=1.08cm, minimum height=1.25cm, font=\footnotesize\bfseries] (z2) at (9.08, -1.85) {$z_{t_2}$\\[2pt]{\scriptsize $\mathbb{R}^d$}};
+
+  % Shared weights link
+  \draw[sharedlink] (4.15, 0.80) -- (4.15, -0.80);
+  \draw[sharedlink] (6.45, 1.05) -- (6.45, -1.05);
+  \node[mathbox, inner sep=3pt, font=\scriptsize\bfseries] at (5.30, 0.00) {Shared weights $\theta$};
+
+  % Braces below bottom pyramid (cleanly inside dashed groupbox!)
+  \draw[decorate, decoration={brace, mirror, amplitude=4pt}, draw=encblue, line width=0.7pt]
+    (3.48, -2.85) -- (4.88, -2.85)
+    node[midway, below=4pt, font=\scriptsize\bfseries, color=encblue, align=center] {Frozen early\\[-1pt]{\tiny (eval BN locked)}};
+
+  \draw[decorate, decoration={brace, mirror, amplitude=4pt}, draw=sslteal, line width=0.7pt]
+    (5.52, -2.85) -- (7.42, -2.85)
+    node[midway, below=4pt, font=\scriptsize\bfseries, color=sslteal, align=center] {Unfrozen deep\\[-1pt]{\tiny (\texttt{L3-4} / \texttt{down\_2-3})}};
+
+  % =========================================================================
+  % 3A. UPPER BRANCH: PROJECTION MLP & PATIENT-MASKED NT-XENT HYPERSPHERE
+  % =========================================================================
+  \node[tealbox, minimum width=2.45cm, minimum height=1.35cm] (proj) at (12.35, 1.85) {%
+    {\footnotesize\bfseries Projection $g_\phi$}\\[2pt]
+    {\scriptsize Linear--BN--ReLU}\\[-1pt]
+    {\scriptsize Linear + $\ell_2$-norm}
+  };
+
+  \draw[flowteal] (z1.east) -- (proj.west);
+  \draw[flowteal] (z2.east) -- (10.30, -1.85) -- (10.30, 1.55) -- ($(proj.west)+(0,-0.30)$);
+
+  % Unit Hypersphere visual (generous r=1.45cm so zero labels touch boundary)
+  \coordinate (sc) at (16.25, 1.85);
+  \draw[fill=panelbg, draw=linegray!90!black, densely dashed, line width=0.75pt] (sc) circle (1.45cm);
+  \node[font=\scriptsize\bfseries] at (16.25, 3.55) {Unit Hypersphere $\mathbb{S}^{d'-1}$};
+
+  \draw[flowteal] (proj.east) -- node[above=1pt, font=\scriptsize] {$u_i, v_i$} (14.80, 1.85);
+
+  % Positive pair pulled together
+  \fill[sslteal] (15.85, 2.60) circle (2.3pt) node[left=2pt, font=\scriptsize\bfseries, color=sslteal] {$u_i$};
+  \fill[sslteal] (16.65, 2.60) circle (2.3pt) node[right=2pt, font=\scriptsize\bfseries, color=sslteal] {$v_i$};
+  \draw[<->, >={Stealth[length=1.6mm,width=1.2mm]}, sslteal, line width=0.8pt] (15.96, 2.60) -- node[below=1pt, font=\tiny\bfseries, color=sslteal] {pull} (16.54, 2.60);
+
+  % Masked same-patient negative
+  \filldraw[fill=linegray!50, draw=muted, line width=0.6pt] (16.25, 1.85) circle (2.2pt);
+  \draw[muted, line width=0.8pt] (16.14,1.74)--(16.36,1.96) (16.36,1.74)--(16.14,1.96);
+  \node[font=\tiny\bfseries, color=muted] at (16.25, 1.52) {same-patient masked};
+
+  % Other-patient negatives pushed away
+  \fill[evolred] (15.55, 1.15) circle (2.1pt);
+  \fill[evolred] (16.95, 1.15) circle (2.1pt);
+  \node[font=\tiny\bfseries, color=evolred] at (16.25, 0.88) {push $\text{pid}_k \neq \text{pid}_i$};
+
+  \node[tealbox, minimum width=3.60cm] (ntx) at (20.45, 1.85) {%
+    {\footnotesize\bfseries Patient-Masked NT-Xent}\\[3pt]
+    $\displaystyle \mathcal{L}_{\text{NT-Xent}}(u_i, v_i;\,\tau\!=\!0.15)$\\[2pt]
+    {\scriptsize Top-1: $61.3\% \to 98.0\%$}
+  };
+  \draw[flowteal] (17.70, 1.85) -- (ntx.west);
+
+  % =========================================================================
+  % 3B. LOWER BRANCH: AUXILIARY Δt TEMPORAL HEAD (ANTI-COLLAPSE)
+  % =========================================================================
+  \node[op, draw=dtamber!90!black] (minus) at (10.95, -1.85) {$\ominus$};
+  \draw[flowamber] ($(z1.east)+(0,-0.30)$) -- (10.95, 1.55) -- (minus.north);
+  \draw[flowamber] (z2.east) -- (minus.west);
+
+  \node[mathbox, draw=dtamber!80!black, font=\scriptsize\bfseries] (dz) at (13.10, -1.85) {%
+    $[\Delta z,\; |\Delta z|]$\\[-1pt]
+    {\scriptsize $\Delta z = z_{t_2} - z_{t_1}$}
+  };
+  \draw[flowamber] (minus.east) -- (dz.west);
+
+  \node[amberbox, minimum width=2.45cm] (hpsi) at (16.25, -1.85) {%
+    {\footnotesize\bfseries Temporal Head $h_\psi$}\\[2pt]
+    {\scriptsize LN--GELU--Linear $\to \widehat{\Delta t}$}
+  };
+  \draw[flowamber] (dz.east) -- (hpsi.west);
+
+  \node[amberbox, minimum width=3.60cm] (dtloss) at (20.45, -1.85) {%
+    {\footnotesize\bfseries Auxiliary $\Delta t$ Loss}\\[3pt]
+    $\displaystyle \lambda_{\Delta t}\,\mathcal{L}_{\text{SmoothL1}}(\widehat{\Delta t}, \Delta t)$\\[2pt]
+    {\scriptsize $\lambda_{\Delta t}=0.5$ (prevents $\Delta z \to \mathbf{0}$)}
+  };
+  \draw[flowamber] (hpsi.east) -- (dtloss.west);
+
+  % Combined Total SSL Objective
+  \node[op, draw=evolred!85!black, fill=evolfill!40] (sumssl) at (20.45, 0.00) {$\oplus$};
+  \draw[flow] (ntx.south) -- (sumssl.north);
+  \draw[flow] (dtloss.north) -- (sumssl.south);
+  \node[redbox, font=\footnotesize\bfseries, right=4mm of sumssl] (lssl) {$\mathcal{L}_{\text{SSL}}$};
+  \draw[flowred] (sumssl.east) -- (lssl.west);
+
+\end{tikzpicture}
+\end{document}
