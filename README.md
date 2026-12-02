@@ -11,12 +11,9 @@ Given a pair of co-registered longitudinal brain MRI scans ($`x_{t_1}, x_{t_2}`$
 
 ## Visual Architecture Overview
 
-> See [docs/THEORY_AND_RESULTS.md](docs/THEORY_AND_RESULTS.md) for mathematical derivations and full experimental analysis. Diagrams are compiled from standalone LaTeX TikZ sources (`docs/figures/tikz/`) via `python3 scripts/generate_diagrams.py`.
-
 ### 1. 4-Modality 3D MRI, Zero-Leakage LOPO Split & Aligned 64³ Slicing
 ![4-Modality 3D MRI, Zero-Leakage LOPO Split & Aligned 64³ Slicing](docs/figures/fig1_data_slicing_lopo.png)
 
-> Sources: [TikZ source](docs/figures/tikz/fig1_data_slicing_lopo.tex) | [Vector PDF](docs/figures/fig1_data_slicing_lopo.pdf)
 
 * **4-Modality Input & Normalization:** Stacks co-registered `PD-w`, `T2-w`, `MPRAGE (T1)`, and `FLAIR` volumes ($`181 \times 217 \times 181`$) and applies per-visit, per-modality brain foreground Z-score normalization ($`\Omega`$).
 * **Zero-Leakage LOPO-CV:** Builds all ordered forward pairs ($`t_i < t_j`$) and isolates `training01` (`6` pairs, `0%` exposure) from both **SimCLR Pool** (`18` subjects, `133` pairs) and **Seg Train** (`4` labeled subjects, `28` pairs).
@@ -25,7 +22,6 @@ Given a pair of co-registered longitudinal brain MRI scans ($`x_{t_1}, x_{t_2}`$
 ### 2. Phase B: Hybrid Longitudinal SimCLR + Auxiliary Δt
 ![Phase B Hybrid Longitudinal SimCLR + Auxiliary Δt](docs/figures/fig2_phase_b_simclr.png)
 
-> Sources: [TikZ source](docs/figures/tikz/fig2_phase_b_simclr.tex) | [Vector PDF](docs/figures/fig2_phase_b_simclr.pdf)
 
 * **Selective Deep Unfreezing:** Freezes early spatial layers (`Frozen early`, eval norm stats locked) while adapting deeper semantic stages (`Unfrozen deep`: `layer3+layer4` or `down_layers.2+3`).
 * **Anti-Shortcut Contrastive Branch:** `3D Cutout + Aug` and canonical MNI anchors feed `MLP g_φ` onto the unit hypersphere optimized with **Patient-Masked NT-Xent** ($`\tau = 0.15`$).
@@ -33,8 +29,6 @@ Given a pair of co-registered longitudinal brain MRI scans ($`x_{t_1}, x_{t_2}`$
 
 ### 3. Downstream `SiameseLongitudinalUNet3D` & 3-State Lesion Evolution
 ![SiameseLongitudinalUNet3D & 3-State MS Lesion Evolution](docs/figures/fig3_siamese_unet_evolution.png)
-
-> Sources: [TikZ source](docs/figures/tikz/fig3_siamese_unet_evolution.tex) | [Vector PDF](docs/figures/fig3_siamese_unet_evolution.pdf)
 
 * **Siamese Encoder & Temporal Differencing:** Encodes ($`x_{t_1}, x_{t_2}`$) without $`M_{t_1}`$ at input using either **MedicalNet ResNet-18** or **MONAI BraTS SegResNet**, then computes multi-scale $`[F_{t_2}, \Delta F, \lvert \Delta F \rvert]`$ maps ($`D^{(l)}`$).
 * **Δt Conditioning & 3D U-Net Decoding:** Modulates the bottleneck with `FiLM(Δt)` and decodes with `skip` connections plus a full-resolution `Raw 1× skip` to predict $`\hat{M}_{t_2}`$.
@@ -60,27 +54,6 @@ Evaluated across all `6` forward visit pairs of `training01` using full-volume 3
 
 ---
 
-## Key Architectural Highlights
-
-1. **Modular 3D Volumetric Backbones (`src/models/backbones/`)**
-   - **MedicalNet 3D ResNet-18 (`medicalnet_resnet.py`):** Med3D pretrained on 23 3D medical datasets (`bias_downsample=True`), adapted from 1 channel to 4 MRI sequences (`[FLAIR, MPRAGE, T2, PD]`) via **Weight Inflation** ($`W_{4\text{ch}} = \frac{1}{4}\text{repeat}(W_{1\text{ch}}, 4)`$).
-   - **BraTS SegResNet (`brats_segresnet.py`):** MONAI Model Zoo `brats_mri_segmentation` bundle natively pretrained on 4-channel 3D brain MRI (`[T1c, T1, T2, FLAIR]`) with `GroupNorm` and full-resolution `convInit` (reordered from ISBI via `channel_permutation: [3, 1, 2, 0]`).
-
-2. **Two-Phase Longitudinal Representation Learning**
-   - **Phase A (Frozen Pretrained Baseline):** Freezes 100% of the backbone and trains the **Siamese Multi-Scale Temporal-Difference 3D U-Net Decoder** (`SiameseLongitudinalUNet3D`) using $`[F^{(l)}_{t_2},\; F^{(l)}_{t_2} - F^{(l)}_{t_1},\; \lvert F^{(l)}_{t_2} - F^{(l)}_{t_1}\rvert]`$ and **FiLM ($`\Delta t`$) time-interval conditioning**.
-   - **Phase B (Hybrid Longitudinal SimCLR + Auxiliary Δt Head):** Fine-tunes deeper stages (`layer3`+`layer4` for ResNet-18, `down_layers.2`+`down_layers.3` for BraTS SegResNet) on anatomically aligned $`64^3`$ foreground brain patch pairs across visits using **Patient-Masked NT-Xent Contrastive Loss** + **Cross-Patient Hard Negatives + 3D Cutout** + an **Auxiliary Temporal Interval ($`\Delta t`$) Head** $`h_\psi([z_{t_2} - z_{t_1}, \lvert z_{t_2} - z_{t_1}\rvert]) \rightarrow \widehat{\Delta t}`$.
-
-3. **Strict Zero-Leakage Patient-Level Validation (`src/data/isbi_dataset.py`)**
-   - Implements **5-Fold Leave-One-Patient-Out Cross-Validation (LOPO-CV)** across the 5 labeled ISBI 2015 subjects (`training01`–`training05`).
-   - In every fold, the held-out validation patient is excluded from **both** Longitudinal SimCLR pretraining and supervised segmentation training.
-   - Leverages the 14 unlabeled ISBI 2015 test subjects (`test01`–`test14`, 61 scans) + 4 active training patients (18 patients total, 133 forward visit pairs) for self-supervised Phase B SimCLR adaptation.
-
-4. **GPU & Colab Pro / L4 Performance Optimizations**
-   - Whole-dataset in-RAM caching (`InMemoryVolumeCache`) to eliminate Google Drive I/O stalls during training.
-   - Vectorized GPU-batched 3D SimCLR augmentations (`apply_simclr_3d_augmentation_batch`) + `persistent_workers`, cutting 40-epoch BraTS SimCLR on an NVIDIA L4 from `>40 min` to `16.8 min`.
-   - Native `bfloat16` mixed-precision training (`torch.amp.autocast`) and Gaussian-blended 3D `sliding_window_inference` over full $`181 \times 217 \times 181`$ volumes.
-
----
 
 ## Project Structure
 
