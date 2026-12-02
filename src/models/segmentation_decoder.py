@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, Sequence
+from typing import Sequence
 
 import torch
 import torch.nn as nn
@@ -143,13 +143,13 @@ class SiameseLongitudinalUNet3D(nn.Module):
             nn.Conv3d(finest_out_ch, 1, kernel_size=1),
         )
 
-    def forward_with_intermediates(
+    def forward(
         self,
         x_t1: torch.Tensor,
         x_t2: torch.Tensor,
         delta_t: torch.Tensor,
-    ) -> Dict[str, torch.Tensor]:
-        """Run forward pass returning predicted t2 logits and multi-scale feature difference maps."""
+    ) -> torch.Tensor:
+        """Predict t2 lesion segmentation logits [B, 1, H, W, D]."""
         feats_t1 = self.backbone.forward_features(x_t1)
         feats_t2 = self.backbone.forward_features(x_t2)
 
@@ -158,9 +158,7 @@ class SiameseLongitudinalUNet3D(nn.Module):
             for fuse, key in zip(self.fuse_blocks, self.stage_keys)
         ]
 
-        b = self.film_bottleneck(fused[-1], delta_t)
-
-        u = b
+        u = self.film_bottleneck(fused[-1], delta_t)
         n_stages = len(self.stage_keys)
         for step_idx, up_block in enumerate(self.up_blocks):
             skip_idx = (n_stages - 2) - step_idx
@@ -170,25 +168,7 @@ class SiameseLongitudinalUNet3D(nn.Module):
             u = F.interpolate(u, size=x_t2.shape[2:], mode="trilinear", align_corners=False)
 
         raw_skip = torch.cat([x_t2, x_t2 - x_t1], dim=1)
-        logits_t2 = self.full_res_head(torch.cat([u, raw_skip], dim=1))
-
-        ref_key = self.stage_keys[min(1, n_stages - 1)]
-        f_diff_norm = torch.norm(feats_t2[ref_key] - feats_t1[ref_key], p=2, dim=1, keepdim=True)
-
-        return {
-            "logits_t2": logits_t2,
-            "feature_diff_norm": f_diff_norm,
-            "bottleneck_diff": b,
-        }
-
-    def forward(
-        self,
-        x_t1: torch.Tensor,
-        x_t2: torch.Tensor,
-        delta_t: torch.Tensor,
-    ) -> torch.Tensor:
-        """Predict t2 lesion segmentation logits [B, 1, H, W, D]."""
-        return self.forward_with_intermediates(x_t1, x_t2, delta_t)["logits_t2"]
+        return self.full_res_head(torch.cat([u, raw_skip], dim=1))
 
     def forward_stacked_pair(
         self,

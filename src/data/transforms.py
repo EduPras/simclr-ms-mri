@@ -70,7 +70,7 @@ def resolve_target_mask(
 
 
 class InMemoryVolumeCache:
-    """Caches normalized 4-channel 3D visits in system RAM (ideal for Colab Pro A100 83GB RAM)."""
+    """Caches normalized 4-channel 3D visits in system RAM (~9 GB for all 82 ISBI 2015 scans)."""
 
     def __init__(
         self,
@@ -298,8 +298,8 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
         self.augment = augment
         self.gpu_augment = bool(gpu_augment)
 
-        all_Patients = sorted({p.patient_id for p in self.pairs})
-        self.patient_to_int = {pid: idx for idx, pid in enumerate(all_Patients)}
+        all_patients = sorted({p.patient_id for p in self.pairs})
+        self.patient_to_int = {pid: idx for idx, pid in enumerate(all_patients)}
 
     def __len__(self) -> int:
         return len(self.pairs) * self.patches_per_pair

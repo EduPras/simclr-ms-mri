@@ -41,7 +41,6 @@ segmentation:
   batch_size: 32
   epochs: 50
   lr_decoder: 1.0e-3
-  lr_encoder_finetune: 0.0
   weight_decay: 5.0e-4
   decoder_channels: [128, 64, 32]
   decoder_dropout: 0.1

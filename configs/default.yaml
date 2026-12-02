@@ -13,7 +13,7 @@ data:
   pos_neg_ratio: 3.0             # Ratio of lesion/change-centered patches to random brain patches
   max_spatial_jitter: 6          # Max voxel jitter (+/-) between t1 and t2 patches during SimCLR
   max_time_gap_norm: 4.0         # Normalization divisor for Δt = (t_2 - t_1) / 4.0
-  cache_rate: 1.0                # 1.0 caches all volumes in Colab Pro A100 system RAM (~83 GB)
+  cache_rate: 1.0                # 1.0 caches all volumes in system RAM (~9 GB total)
   num_workers: 4
 
 backbone:
@@ -35,10 +35,9 @@ simclr:
   amp_dtype: "bfloat16"
 
 segmentation:
-  batch_size: 32                 # 32 paired 64^3 patches per step on A100
+  batch_size: 32                 # 32 paired 64^3 patches per step
   epochs: 50
   lr_decoder: 1.0e-3
-  lr_encoder_finetune: 0.0       # Keep encoder frozen during downstream comparison
   weight_decay: 1.0e-3
   decoder_channels: [256, 128, 64, 32]
   decoder_dropout: 0.15

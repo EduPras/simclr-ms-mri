@@ -1,4 +1,4 @@
-"""A100-optimized mixed-precision training engines for Phase B SimCLR and Downstream Segmentation."""
+"""Mixed-precision (AMP) training loops for Phase B SimCLR and downstream 3D segmentation."""
 
 from __future__ import annotations
 

@@ -1,15 +1,14 @@
-"""Portfolio-ready visualization utilities for longitudinal MS MRI and lesion evolution."""
+"""Visualization helpers for 3D MS brain MRI sequences, longitudinal evolution maps, and benchmarks."""
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Optional, Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import ListedColormap
 
 from src.engine.evaluator import compute_evolution_breakdown
-
 
 # Color map for 3-state longitudinal lesion evolution overlay:
 # 1 = DodgerBlue (Stable lesion: M_t1 & M_t2)
@@ -28,6 +27,20 @@ def find_peak_lesion_slice(mask_3d: np.ndarray, axis: int = 2) -> int:
     return int(np.argmax(counts))
 
 
+def _render_mri_slice(ax: plt.Axes, slice_2d: np.ndarray) -> None:
+    """Display a 2D MRI slice with pure-black air background and percentile-windowed brain tissue."""
+    fg = np.abs(slice_2d) > 1e-6
+    disp = np.zeros_like(slice_2d, dtype=np.float32)
+    if np.any(fg):
+        lo, hi = np.percentile(slice_2d[fg], [1.0, 99.6])
+        if hi > lo + 1e-6:
+            scaled = np.clip((slice_2d - lo) / (hi - lo), 0.0, 1.0)
+            disp[fg] = 0.06 + 0.94 * scaled[fg]
+        else:
+            disp[fg] = 0.5
+    ax.imshow(disp, cmap="gray", vmin=0.0, vmax=1.0)
+
+
 def plot_four_modalities_and_raters(
     image_4ch: np.ndarray,
     mask1: Optional[np.ndarray] = None,
@@ -42,20 +55,22 @@ def plot_four_modalities_and_raters(
         slice_idx = find_peak_lesion_slice(ref_mask, axis=2) if ref_mask is not None else image_4ch.shape[-1] // 2
 
     n_cols = 4 + (1 if (mask1 is not None or mask2 is not None) else 0)
-    fig, axes = plt.subplots(1, n_cols, figsize=(3.6 * n_cols, 4.0), facecolor="#0E1117")
+    fig, axes = plt.subplots(1, n_cols, figsize=(3.6 * n_cols, 4.0), facecolor="#0B0F19")
     fig.suptitle(f"{title} (Axial z={slice_idx})", color="white", fontsize=13, fontweight="bold")
 
     for c in range(4):
         ax = axes[c]
+        ax.set_facecolor("#0B0F19")
         sl = np.rot90(image_4ch[c, :, :, slice_idx])
-        ax.imshow(sl, cmap="gray")
+        _render_mri_slice(ax, sl)
         ax.set_title(modality_names[c], color="white", fontsize=11)
         ax.axis("off")
 
     if n_cols == 5:
         ax = axes[4]
+        ax.set_facecolor("#0B0F19")
         flair_sl = np.rot90(image_4ch[0, :, :, slice_idx])
-        ax.imshow(flair_sl, cmap="gray")
+        _render_mri_slice(ax, flair_sl)
         if mask1 is not None:
             m1_sl = np.rot90((mask1[0] if mask1.ndim == 4 else mask1)[:, :, slice_idx])
             ax.contour(m1_sl, levels=[0.5], colors=["#FF3B30"], linewidths=1.5)
@@ -78,8 +93,10 @@ def plot_lesion_evolution_comparison(
     pred_phase_b_t2: Optional[np.ndarray] = None,
     slice_idx: Optional[int] = None,
     patient_pair_title: str = "Longitudinal Lesion Evolution Comparison",
+    phase_a_label: str = "Phase A (Frozen Pretrained)",
+    phase_b_label: str = "Phase B (+ Longitudinal SimCLR)",
 ) -> plt.Figure:
-    """Render portfolio figure comparing t1/t2 FLAIR, GT Evolution, Phase A, and Phase B SimCLR.
+    """Compare t1/t2 FLAIR, ground-truth evolution, Phase A baseline, and Phase B SimCLR.
 
     Color legend:
         - Blue: Stable lesion (present at t1 & t2)
@@ -99,13 +116,13 @@ def plot_lesion_evolution_comparison(
         ("Visit t1 FLAIR + Mask t1", flair_t1, m1, False),
         ("Visit t2 FLAIR (Target Scan)", flair_t2, None, False),
         ("Ground Truth Evolution (t1→t2)", flair_t2, gt_evol, True),
-        ("Phase A (Frozen MedicalNet)", flair_t2, pa_evol, True),
+        (phase_a_label, flair_t2, pa_evol, True),
     ]
     if pred_phase_b_t2 is not None:
         pb_evol = compute_evolution_breakdown(m1, pred_phase_b_t2)["state_map"]
-        panels.append(("Phase B (Longitudinal SimCLR)", flair_t2, pb_evol, True))
+        panels.append((phase_b_label, flair_t2, pb_evol, True))
 
-    fig, axes = plt.subplots(1, len(panels), figsize=(3.8 * len(panels), 4.2), facecolor="#0E1117")
+    fig, axes = plt.subplots(1, len(panels), figsize=(3.8 * len(panels), 4.2), facecolor="#0B0F19")
     fig.suptitle(
         f"{patient_pair_title} | Axial Slice z={slice_idx}\n"
         "[Blue = Stable Plaque | Red = New/Enlarging Plaque | Green = Shrinking Plaque]",
@@ -115,8 +132,9 @@ def plot_lesion_evolution_comparison(
     )
 
     for ax, (title, bg_vol, overlay, is_evol) in zip(axes, panels):
+        ax.set_facecolor("#0B0F19")
         bg_sl = np.rot90(bg_vol[:, :, slice_idx])
-        ax.imshow(bg_sl, cmap="gray")
+        _render_mri_slice(ax, bg_sl)
         if overlay is not None:
             ov_sl = np.rot90(overlay[:, :, slice_idx])
             if is_evol:
@@ -136,8 +154,10 @@ def plot_phase_comparison_bars(
     phase_a_summary: Dict[str, float],
     phase_b_summary: Dict[str, float],
     inter_rater_dice: Optional[float] = None,
+    phase_a_label: str = "Phase A: Frozen Pretrained",
+    phase_b_label: str = "Phase B: + Longitudinal SimCLR",
 ) -> plt.Figure:
-    """Create a portfolio summary bar chart comparing Phase A (Frozen) vs Phase B (Longitudinal SimCLR)."""
+    """Create a grouped bar chart comparing Phase A (Frozen) vs Phase B (Longitudinal SimCLR)."""
     metrics = ["t2_dice", "new_enlarging_dice", "stable_dice"]
     labels = ["Overall t2 Lesion Dice", "New/Enlarging Evolution Dice", "Stable Plaque Dice"]
 
@@ -147,9 +167,9 @@ def plot_phase_comparison_bars(
     x = np.arange(len(metrics))
     width = 0.34
 
-    fig, ax = plt.subplots(figsize=(8.5, 4.8))
-    rects1 = ax.bar(x - width / 2, vals_a, width, label="Phase A: Frozen 3D MedicalNet", color="#5C7CFA")
-    rects2 = ax.bar(x + width / 2, vals_b, width, label="Phase B: Longitudinal SimCLR + Δt Adapted", color="#FF5252")
+    fig, ax = plt.subplots(figsize=(8.6, 5.0))
+    rects1 = ax.bar(x - width / 2, vals_a, width, label=phase_a_label, color="#5C7CFA")
+    rects2 = ax.bar(x + width / 2, vals_b, width, label=phase_b_label, color="#FF5252")
 
     if inter_rater_dice is not None:
         ax.axhline(
@@ -161,12 +181,12 @@ def plot_phase_comparison_bars(
         )
 
     ax.set_ylabel("Dice Similarity Coefficient (↑)", fontsize=11)
-    ax.set_title("Downstream Longitudinal MS Lesion Evolution: Phase A vs. Phase B SimCLR", fontsize=12.5, fontweight="bold")
+    ax.set_title("Downstream Longitudinal MS Lesion Evolution: Phase A vs. Phase B SimCLR", fontsize=12.2, fontweight="bold")
     ax.set_xticks(x)
     ax.set_xticklabels(labels, fontsize=10.5)
-    ax.set_ylim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.12)
     ax.grid(axis="y", linestyle=":", alpha=0.6)
-    ax.legend(loc="upper right")
+    ax.legend(loc="upper right", fontsize=9.2, framealpha=0.95)
 
     for rect in list(rects1) + list(rects2):
         h = rect.get_height()
