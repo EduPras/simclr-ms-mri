@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile standalone LaTeX/TikZ architecture figures into PDF, 300-DPI PNG, and SVG."""
+"""Compile standalone LaTeX/TikZ architecture figures into PDF and 300-DPI PNG."""
 
 from __future__ import annotations
 
@@ -66,12 +66,11 @@ def ensure_real_mri_assets() -> None:
 
 
 def compile_tikz_figure(tex_file: Path) -> None:
-    """Compile a standalone .tex file to PDF via pdflatex, then render 300-DPI PNG and SVG."""
+    """Compile a standalone .tex file to PDF via pdflatex, then render 300-DPI PNG."""
     stem = tex_file.stem
     out_pdf = FIG_DIR / f"{stem}.pdf"
     out_png_prefix = FIG_DIR / stem
     out_png = FIG_DIR / f"{stem}.png"
-    out_svg = FIG_DIR / f"{stem}.svg"
 
     with tempfile.TemporaryDirectory() as tmpdir:
         proc = subprocess.run(
@@ -100,15 +99,8 @@ def compile_tikz_figure(tex_file: Path) -> None:
         check=True,
     )
 
-    # Render standalone SVG via dvisvgm --pdf if available
-    if shutil.which("dvisvgm"):
-        subprocess.run(
-            ["dvisvgm", "--pdf", "--no-fonts", "-v", "0", "-o", str(out_svg), str(out_pdf)],
-            check=False,
-        )
-
     im = Image.open(out_png)
-    print(f"[OK] Compiled {stem}: PDF + PNG ({im.size[0]}x{im.size[1]} @ 300 DPI) + SVG")
+    print(f"[OK] Compiled {stem}: PDF + PNG ({im.size[0]}x{im.size[1]} @ 300 DPI)")
 
 
 def main() -> None:

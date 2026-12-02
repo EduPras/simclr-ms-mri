@@ -1,10 +1,10 @@
 # Longitudinal MS Brain MRI Analysis: Concepts, Mathematical Theory & Experimental Results
 
-This document explains the end-to-end concepts, mathematical formulations, architectural design, and actual experimental results across the three milestone notebooks in `notebooks/`:
+This document explains the end-to-end concepts, mathematical formulations, dual-backbone design, and Fold 0 experimental results across the five milestone notebooks in `notebooks/`:
 
 1. **`01_data_exploration.ipynb`** — MRI sequence physics, foreground Z-score normalization, combinatorial visit pairing, zero-leakage Leave-One-Patient-Out cross-validation (LOPO-CV), and human inter-rater baseline.
-2. **`02_phase_a_frozen_baseline.ipynb`** — 4-channel weight inflation, Siamese multi-scale temporal feature differencing, Time-Interval FiLM($\Delta t$) conditioning, evolution-weighted Dice+Focal loss, synchronous 3D sliding-window inference, and Phase A baseline results.
-3. **`03_phase_b_simclr_and_eval.ipynb`** — Patient-Masked NT-Xent contrastive learning, the Invariance vs. Sensitivity paradox, Auxiliary $\Delta t$ difference prediction, Phase B results, and a diagnostic engineering analysis of Fold 0.
+2. **`02a_resnet18_phase_a_frozen.ipynb` & `03a_brats_segresnet_phase_a_frozen.ipynb`** — Pretrained 3D encoders (MedicalNet ResNet-18 vs. MONAI BraTS `SegResNet`), Siamese multi-scale temporal differencing, Time-Interval FiLM($\Delta t$) conditioning, evolution-weighted Dice+Focal loss, synchronous 3D sliding-window inference, and Phase A baselines.
+3. **`02b_resnet18_phase_b_simclr.ipynb` & `03b_brats_segresnet_phase_b_simclr.ipynb`** — Patient-Masked NT-Xent contrastive learning, overcoming the MNI coordinate shortcut, the Auxiliary $\Delta t$ difference head, and Phase A vs. Phase B Fold 0 benchmarks.
 
 ---
 
@@ -18,7 +18,7 @@ Given two co-registered 4-modality 3D brain MRI volumes $(x_{t_1}, x_{t_2})$ fro
 
 ---
 
-## 1. Notebook 01: `notebooks/01_data_exploration.ipynb`
+## 1. Data Exploration & Zero-Leakage LOPO (`01_data_exploration.ipynb`)
 
 **Goal:** Understand the physics and structure of the ISBI 2015 Longitudinal MS Lesion Dataset, enforce a strict zero-leakage patient split, and measure the **human expert performance ceiling**.
 
@@ -35,163 +35,101 @@ Every patient session $t$ provides 4 co-registered 3D volumes of shape $181 \tim
 ### 1.2 Foreground Z-Score Normalization (Math)
 Unlike CT (where voxel values are calibrated in Hounsfield Units), MRI signal intensities have arbitrary scanner-dependent scales that drift across visits $t_1 \to t_2$. Feeding raw intensities directly into a difference operator ($x_{t_2} - x_{t_1}$) would highlight global scanner gain/offset shifts instead of focal lesion evolution.
 
-In `src/data/transforms.py`, we first compute the non-zero brain parenchyma mask $\Omega = \{v \mid \exists c \in \{1,2,3,4\},\, |I_c(v)| > \epsilon\}$ and apply per-visit, per-modality Z-score normalization **strictly inside $\Omega$**:
+In `src/data/transforms.py`, we compute the non-zero brain parenchyma mask $\Omega = \{v \mid \exists c \in \{1,2,3,4\},\, |I_c(v)| > \epsilon\}$ and apply per-visit, per-modality Z-score normalization **strictly inside $\Omega$**:
 
 $$\tilde{I}_c(v) = \begin{cases} \dfrac{I_c(v) - \mu_{c,\Omega}}{\sigma_{c,\Omega} + \epsilon} & \text{if } v \in \Omega \\ 0 & \text{if } v \notin \Omega \end{cases}$$
 
-where $\mu_{c,\Omega}$ and $\sigma_{c,\Omega}$ are the mean and standard deviation of channel $c$ over voxels $v \in \Omega$. Restricting statistics to $\Omega$ is critical because $>60\%$ of the 3D MNI bounding box is zero-valued air, which would otherwise heavily skew $\mu$ and $\sigma$.
+where $\mu_{c,\Omega}$ and $\sigma_{c,\Omega}$ are the mean and standard deviation of channel $c$ over voxels $v \in \Omega$. Restricting statistics to $\Omega$ is critical because $>60\%$ of the 3D MNI bounding box is zero-valued air.
 
-### 1.3 Combinatorial Longitudinal Visit-Pair Construction
+### 1.3 Combinatorial Longitudinal Visit-Pair Construction & LOPO-CV
 For any patient $p$ with $T_p$ chronological sessions $\{1, \dots, T_p\}$, we construct all ordered forward pairs $(t_i, t_j)$ with $1 \le i < j \le T_p$:
 
 $$N_{\text{pairs}}(p) = \binom{T_p}{2} = \frac{T_p(T_p - 1)}{2}, \qquad \Delta t_{\text{norm}} = \frac{t_j - t_i}{4.0}$$
 
-Using all forward pairs rather than only consecutive pairs ($j = i + 1$) roughly triples sample diversity and exposes the temporal conditioning layers to diverse time intervals ($\Delta t_{\text{steps}} \in \{1, 2, 3, 4, 5\}$).
-
-### 1.4 Strict Zero-Leakage 5-Fold LOPO-CV
-Splitting longitudinal MRI datasets by *slice*, *3D patch*, or *visit pair* leaks patient-specific cortical folding, ventricular geometry, and chronic background lesion patterns into validation. In `src/data/isbi_dataset.py`, `get_lopo_fold_splits` enforces strict patient-level isolation per fold:
-
-- **Held-Out Validation Patient:** 1 labeled patient (e.g., Fold 0 = `training01`, 6 pairs) — **100% excluded from both Phase B SimCLR pretraining and supervised segmentation training**.
-- **Supervised Training Pool:** The remaining 4 labeled patients (`training02`–`training05`, 28 pairs).
-- **Phase B Unlabeled + Labeled SimCLR Pool:** The 4 active training patients + all 14 unlabeled test patients (`test01`–`test14`) = **18 patients (133 forward visit pairs)**.
-
-### 1.5 Actual Notebook 01 Execution Outputs
+In `src/data/isbi_dataset.py`, `get_lopo_fold_splits` enforces strict **patient-level** isolation for each fold:
 - **Cohort Discovered:** **19 patients**, **82 total MRI sessions**, **139 ordered longitudinal visit pairs** (34 labeled pairs across `training01`–`training05`; 105 unlabeled pairs across `test01`–`test14`).
-- **Zero-Leakage Verification:** All 5 LOPO folds passed `split.verify_zero_leakage()` with 18 patients in SimCLR, 4 patients in Seg Train, and 1 held-out patient in Seg Val.
+- **Held-Out Validation Patient:** 1 labeled patient (Fold 0 = `training01`, 6 pairs) — **100% excluded from both Phase B SimCLR pretraining and supervised segmentation training**.
+- **Supervised Training Pool:** Remaining 4 labeled patients (`training02`–`training05`, 28 pairs).
+- **Phase B SimCLR Pool:** 4 active training patients + 14 unlabeled test patients = **18 patients (133 forward visit pairs)**.
 - **Human Expert Inter-Rater Ceiling (`mask1` vs. `mask2` across 21 labeled scans):**
-  $$\text{Dice}(M_{\text{rater1}}, M_{\text{rater2}}) = \frac{2 |M_{\text{rater1}} \cap M_{\text{rater2}}|}{|M_{\text{rater1}}| + |M_{\text{rater2}}|} = \mathbf{0.7342 \pm 0.0944}$$
-- **Lesion Load Heterogeneity:** `training02` carries ~27–32 mL total lesion load, `training01` carries ~15–18 mL, while `training03`–`training05` carry ~2–6 mL, with ~2–5 mL inter-rater uncertainty bands between expert annotators.
+  $$\text{Dice}(M_{\text{rater1}}, M_{\text{rater2}}) = \mathbf{0.7342 \pm 0.0944}$$
 
 ---
 
-## 2. Notebook 02: `notebooks/02_phase_a_frozen_baseline.ipynb`
+## 2. Dual-Backbone Phase A Architecture (`02a` & `03a`)
 
-**Goal:** Establish a frozen-backbone baseline (**Phase A**) that predicts $\hat{M}_{t_2}$ from $(x_{t_1}, x_{t_2}, \Delta t)$ using a Siamese 3D U-Net decoder.
+**Goal:** Establish frozen-backbone baselines (**Phase A**) that predict $\hat{M}_{t_2}$ from $(x_{t_1}, x_{t_2}, \Delta t)$ using a Siamese multi-scale 3D U-Net decoder. Both tracks implement `BaseLongitudinalBackbone` in `src/models/backbones/base.py`.
 
-### 2.1 4-Channel 3D Conv Weight Inflation (`src/models/backbone.py`)
-MONAI's MedicalNet 3D ResNet-18 accepts 1 input channel by default (`conv1` kernel $W_{1\text{ch}} \in \mathbb{R}^{64 \times 1 \times 7 \times 7 \times 7}$). Simply replacing `conv1` with randomly initialized 4-channel weights would corrupt the activation distribution entering the frozen pretrained layers. Instead, `inflate_conv3d_from_1ch` replicates and normalizes the weights across $C = 4$ channels:
+### 2.1 Track A: MedicalNet 3D ResNet-18 (`src/models/backbones/medicalnet_resnet.py`)
+MONAI's Med3D MedicalNet `resnet18` accepts 1 input channel by default (`conv1` kernel $W_{1\text{ch}} \in \mathbb{R}^{64 \times 1 \times 7 \times 7 \times 7}$) and requires `shortcut_type="A", bias_downsample=True`. To preserve exact pre-activation scale into `bn1` and `layer1`, `inflate_conv3d_from_1ch` replicates and divides by $C = 4$:
 
 $$W_{4\text{ch}} = \frac{1}{4}\big[\,W_{1\text{ch}} \,\|\, W_{1\text{ch}} \,\|\, W_{1\text{ch}} \,\|\, W_{1\text{ch}}\,\big] \in \mathbb{R}^{64 \times 4 \times 7 \times 7 \times 7}$$
 
-Mathematically, if a 1-channel volume $x$ is repeated 4 times as $[x, x, x, x]$:
+producing 5 feature scales (`64, 64, 128, 256, 512`) starting at $1/2$–$1/4$ input resolution due to the stride-2 `conv1` stem and maxpool.
 
-$$W_{4\text{ch}} * [x, x, x, x] = \sum_{c=1}^{4} \left(\frac{1}{4} W_{1\text{ch}} * x\right) = W_{1\text{ch}} * x$$
+### 2.2 Track B: MONAI BraTS `SegResNet` (`src/models/backbones/brats_segresnet.py`)
+Loaded natively from MONAI Model Zoo's `brats_mri_segmentation` bundle:
+- **Channel Alignment:** Reorders ISBI 2015 `[FLAIR, MPRAGE, T2, PD]` via `channel_permutation: [3, 1, 2, 0]` $\rightarrow$ `[PD, MPRAGE(T1), T2, FLAIR]` so T1, T2, and FLAIR map 1-to-1 to BraTS channels 1..3.
+- **Full-Resolution $1\times$ Stem & `GroupNorm`:** `convInit` processes $64^3$ patches without initial stride-2 downsampling, extracting 4 multi-scale maps (`16, 32, 64, 128`) with batch-size-invariant `GroupNorm`.
 
-preserving the exact pre-activation mean and variance entering `bn1` and `layer1`.
-
-### 2.2 Siamese Multi-Scale Temporal Feature Differencing (`src/models/segmentation_decoder.py`)
-Both $64^3$ patches $x_{t_1}, x_{t_2} \in \mathbb{R}^{B \times 4 \times 64 \times 64 \times 64}$ pass through the **same shared encoder** $f_\theta$ (Siamese weight sharing), producing 5 hierarchical feature maps $\{F^{(l)}_{t_1}, F^{(l)}_{t_2}\}_{l=0}^4$ (`f0`..`f4` with channels `64, 64, 128, 256, 512`). At every spatial scale $l$, `TemporalDifferenceFusionBlock3D` fuses:
+### 2.3 Siamese Multi-Scale Temporal Differencing & FiLM($\Delta t$) (`src/models/segmentation_decoder.py`)
+Both $64^3$ patches $x_{t_1}, x_{t_2}$ pass through the **same shared encoder** $f_\theta$, producing feature pyramids $\{F^{(l)}_{t_1}, F^{(l)}_{t_2}\}$. At every spatial scale $l$, `TemporalDifferenceFusionBlock3D` fuses:
 
 $$D^{(l)} = \Phi_l\!\left(\,\Big[\,F^{(l)}_{t_2}\;\Big\|\; F^{(l)}_{t_2} - F^{(l)}_{t_1}\;\Big\|\; \big|F^{(l)}_{t_2} - F^{(l)}_{t_1}\big|\,\Big]\,\right)$$
 
-- $F^{(l)}_{t_2}$ encodes current visit anatomy and lesion appearance.
-- $F^{(l)}_{t_2} - F^{(l)}_{t_1}$ encodes **signed temporal change** (distinguishing new/enlarging hyperintensity from shrinking/resolving lesions).
-- $|F^{(l)}_{t_2} - F^{(l)}_{t_1}|$ acts as an unsigned **change-magnitude attention signal** highlighting where structural changes occurred.
+`TimeFiLM3D` maps $\Delta t_{\text{norm}}$ into channel-wise scale/shift $(\gamma(\Delta t), \beta(\Delta t))$ and modulates the deepest bottleneck tensor $D^{(N)}$ via $\tilde{D}^{(N)} = (1 + \gamma(\Delta t)) \odot D^{(N)} + \beta(\Delta t)$. At full $64^3$ resolution, `full_res_head` concatenates raw skip features $[x_{t_2},\, x_{t_2} - x_{t_1}]$.
 
-At full $64^3$ resolution, `full_res_head` also concatenates raw input skip features $[x_{t_2},\, x_{t_2} - x_{t_1}]$ (`8` channels) to preserve sub-millimeter lesion boundaries.
-
-### 2.3 Time-Interval FiLM($\Delta t$) Bottleneck Conditioning
-Because lesion evolution over $\Delta t = 3$ visits differs from $\Delta t = 1$, `TimeFiLM3D` maps the scalar $\Delta t_{\text{norm}}$ through a two-layer MLP (`Linear(1, 64) -> SiLU -> Linear(64, 2C)`) into channel-wise scale and shift vectors $(\gamma(\Delta t), \beta(\Delta t)) \in \mathbb{R}^{B \times 256}$ and modulates the deepest bottleneck tensor $D^{(4)}$ via **Feature-wise Linear Modulation (FiLM)**:
-
-$$\tilde{D}^{(4)} = \big(1 + \gamma(\Delta t)\big) \odot D^{(4)} + \beta(\Delta t)$$
-
-Using $1 + \gamma(\Delta t)$ centers the scaling factor near identity at initialization for stable optimization.
-
-### 2.4 Evolution-Weighted 3D Dice + Focal Loss (`src/losses/segmentation_loss.py`)
-MS lesions occupy $<1\%$ of total brain volume, and voxels that actively change between $t_1$ and $t_2$ are far sparser still. `EvolutionWeightedDiceFocalLoss` combines two complementary objectives:
-
-1. **Squared Soft 3D Dice Loss** (optimizes global volumetric overlap directly under severe foreground-background imbalance):
-   $$\mathcal{L}_{\text{Dice}} = 1 - \frac{2 \sum_v p_v y_v + \epsilon}{\sum_v p_v^2 + \sum_v y_v^2 + \epsilon}$$
-2. **Evolution-Weighted Binary Focal Loss** (down-weights easy background voxels via $(1 - p_t)^\gamma$ with $\gamma = 2.0, \alpha = 0.75$, and applies a $2\times$ weight multiplier $w(v)$ on dynamic voxels where $M_{t_2}(v) \neq M_{t_1}(v)$):
-   $$\mathcal{L}_{\text{EvolFocal}} = \frac{1}{|V|}\sum_{v \in V} w(v)\,\alpha_t(v)\,\big(1 - p_t(v)\big)^\gamma \operatorname{BCE}\!\big(p(v), y(v)\big), \qquad w(v) = 1 + (\lambda_{\text{chg}} - 1)\,\mathbb{1}\!\big[|M_{t_2}(v) - M_{t_1}(v)| > 0.5\big]$$
-   with $\lambda_{\text{chg}} = 2.0$, and total loss $\mathcal{L}_{\text{seg}} = \mathcal{L}_{\text{Dice}} + \mathcal{L}_{\text{EvolFocal}}$.
-
-### 2.5 Synchronous 3D Sliding-Window Inference (`src/engine/evaluator.py`)
-At validation time, we stack full brain volumes $[X_{t_1} \| X_{t_2}] \in \mathbb{R}^{1 \times 8 \times 181 \times 217 \times 181}$ along the channel axis and run MONAI's `sliding_window_inference` with `roi_size=(64, 64, 64)`, `overlap=0.5`, and `mode="gaussian"` (weighting overlapping patch predictions by a 3D Gaussian kernel so noisy patch edges are suppressed while window centers dominate).
-
-### 2.6 Actual Notebook 02 Execution Outputs (Fold 0, Held-Out `training01`)
-- **Runtime Hardware:** NVIDIA L4 GPU (`BF16` mixed precision); 21 labeled visits preloaded into RAM.
-- **Parameter Counts:** Backbone `0 / 33,052,032` trainable (100% frozen); Decoder `7,834,977` trainable.
-- **Validation Progression (Epoch 05 $\to$ 50):**
-  - Epoch 05: `Train Loss = 0.7757` | `Val Full-3D t2 Dice = 0.4695` | `New/Enlarging Dice = 0.1602` | `ΔVol MAE = 21.219 mL`
-  - Epoch 20: `Train Loss = 0.2423` | `Val Full-3D t2 Dice = 0.7302` | `New/Enlarging Dice = 0.4115` | `ΔVol MAE = 4.079 mL`
-  - **Epoch 40 (Best Checkpoint):** `Train Loss = 0.1969` | **`Val Full-3D t2 Dice = 0.7394`** | **`New/Enlarging Dice = 0.4075`** | `Stable Dice = 0.8343` | `ΔVol MAE = 4.420 mL`
-  - *(Note: An earlier Notebook 02 run recorded in `phase_b` benchmark output reached `t2_dice = 0.7457`, `new_enlarging_dice = 0.4420`, `stable_dice = 0.8440`, `delta_vol_mae_ml = 2.9212 mL`.)*
+### 2.4 Evolution-Weighted 3D Dice + Focal Loss & Sliding-Window Inference
+- **`EvolutionWeightedDiceFocalLoss` (`src/losses/segmentation_loss.py`):** Combines Squared Soft 3D Dice loss with Binary Focal loss ($\gamma = 2.0, \alpha = 0.75$) applying a $2\times$ multiplier on dynamic voxels where $M_{t_2}(v) \neq M_{t_1}(v)$.
+- **3D Sliding Window (`src/engine/evaluator.py`):** Stacks $[X_{t_1} \| X_{t_2}] \in \mathbb{R}^{1 \times 8 \times 181 \times 217 \times 181}$ and evaluates with `roi_size=(64,64,64)`, `overlap=0.5`, and `mode="gaussian"`.
 
 ---
 
-## 3. Notebook 03: `notebooks/03_phase_b_simclr_and_eval.ipynb`
+## 3. Phase B: Hybrid Longitudinal SimCLR (`02b` & `03b`)
 
-**Goal:** Adapt the 3D backbone using **Hybrid Longitudinal SimCLR + Auxiliary $\Delta t$ Head** across 18 patients (133 visit pairs, leveraging all 14 unlabeled test subjects) before freezing it and training an identical segmentation decoder from scratch for an apples-to-apples Phase A vs. Phase B benchmark.
+**Goal:** Adapt deeper encoder stages (`layer3`+`layer4` for ResNet-18; `down_layers.2`+`down_layers.3` for BraTS SegResNet) across 18 patients (133 pairs, no masks needed) before freezing $f_\theta$ and training a fresh decoder.
 
 ### 3.1 Patient-Masked NT-Xent Contrastive Loss (`src/losses/contrastive_loss.py`)
-For a batch of $B = 64$ anatomically aligned foreground $64^3$ patch pairs $(p^{(i)}_{t_1}, p^{(i)}_{t_2})$ with mild $\pm 2$-voxel spatial jitter and independent inter-visit intensity/noise augmentations, the backbone produces 512-D embeddings $z^{(i)}_{t_1}, z^{(i)}_{t_2}$. A nonlinear MLP projection head $g_\phi$ (`Linear(512, 256) -> BN1d -> ReLU -> Linear(256, 128)`) maps them onto the unit hypersphere:
+For a batch of $B = 64$ aligned $64^3$ patch pairs, projection head $g_\phi$ maps pooled embeddings onto the unit hypersphere. `PatientMaskedNTXentLoss` masks out off-diagonal negatives sharing the same `patient_label` to prevent false-negative repulsion across patches from the same patient:
 
-$$u_i = \frac{g_\phi(z^{(i)}_{t_1})}{\|g_\phi(z^{(i)}_{t_1})\|_2}, \qquad v_i = \frac{g_\phi(z^{(i)}_{t_2})}{\|g_\phi(z^{(i)}_{t_2})\|_2} \in \mathbb{S}^{127}$$
+$$\mathcal{L}_{\text{NT-Xent}}(i) = -\log \frac{\exp\!\big(\operatorname{sim}(u_i, v_i)/\tau\big)}{\exp\!\big(\operatorname{sim}(u_i, v_i)/\tau\big) + \displaystyle\sum_{k \in \mathcal{N}(i)} \exp\!\big(\operatorname{sim}(u_i, w_k)/\tau\big)}, \qquad \tau = 0.15$$
 
-In standard SimCLR, all $2B - 2$ other patches in the batch act as negatives. Because $B = 64$ pairs are sampled from only 18 patients, multiple patches in a batch belong to the **same patient**. Treating same-patient patches as negatives causes **false-negative repulsion**. `PatientMaskedNTXentLoss` masks out off-diagonal entries sharing the same `patient_label`:
+where $\mathcal{N}(i) = \{k \in \{1, \dots, 2B\} \mid \text{patient}(k) \neq \text{patient}(i)\}$.
 
-$$\mathcal{L}_{\text{NT-Xent}}(i) = -\log \frac{\exp\!\big(\operatorname{sim}(u_i, v_i)/\tau\big)}{\exp\!\big(\operatorname{sim}(u_i, v_i)/\tau\big) + \displaystyle\sum_{k \in \mathcal{N}(i)} \exp\!\big(\operatorname{sim}(u_i, w_k)/\tau\big)}$$
+### 3.2 Auxiliary $\Delta t$ Difference Head (`src/models/simclr.py`)
+Pure contrastive alignment risks collapsing temporal differences ($z_{t_2} - z_{t_1} \to \mathbf{0}$). `LongitudinalSimCLR3D` attaches $h_\psi([z_{t_2} - z_{t_1} \,\|\, |z_{t_2} - z_{t_1}|]) \to \widehat{\Delta t}$ trained with $\lambda_{\Delta t} = 0.5$:
 
-where $\operatorname{sim}(a, b) = a^\top b$, temperature $\tau = 0.1$, and $\mathcal{N}(i) = \{k \in \{1, \dots, 2B\} \mid \text{patient}(k) \neq \text{patient}(i)\}$.
+$$\mathcal{L}_{\text{SSL}} = \mathcal{L}_{\text{NT-Xent}} + \lambda_{\Delta t}\,\mathcal{L}_{\text{SmoothL1}}(\widehat{\Delta t}, \Delta t_{\text{norm}})$$
 
-### 3.2 Avoiding Lesion Collapse: The Auxiliary $\Delta t$ Difference Head (`src/models/simclr.py`)
-Pure longitudinal contrastive learning faces a fundamental **Invariance vs. Sensitivity Paradox**: pulling $u_i$ and $v_i$ together encourages the encoder to ignore changes between $t_1$ and $t_2$—which risks erasing the lesion growth signal $F_{t_2} - F_{t_1}$ needed downstream!
-
-To counteract collapse ($z_{t_2} - z_{t_1} \to \mathbf{0}$), `LongitudinalSimCLR3D` attaches an auxiliary temporal head $h_\psi$ that predicts $\widehat{\Delta t}$ from $[z_{t_2} - z_{t_1} \,\|\, |z_{t_2} - z_{t_1}|] \in \mathbb{R}^{1024}$:
-
-$$\mathcal{L}_{\text{SSL}} = \mathcal{L}_{\text{NT-Xent}} + \lambda_{\Delta t}\,\mathcal{L}_{\text{SmoothL1}}\!\left(h_\psi\big([z_{t_2} - z_{t_1} \,\|\, |z_{t_2} - z_{t_1}|]\big),\; \Delta t_{\text{norm}}\right), \qquad \lambda_{\Delta t} = 0.25$$
-
-Only `conv1`, `bn1`, and `layer4` (`24,864,640 / 33,052,032` parameters) are unfrozen during Phase B, keeping `layer1`–`layer3` fixed.
-
-### 3.3 Actual Notebook 03 Execution Outputs (Fold 0, Held-Out `training01`)
-- **SimCLR Pretraining Pool:** 18 patients, 133 longitudinal visit pairs; all 82 3D volumes cached in RAM (~9.2 GB).
-- **SimCLR Training Dynamics (40 epochs):**
-  - `NT-Xent Loss` dropped rapidly from ~`0.69` (Epoch 1) to ~`0.03` by Epoch 10–40.
-  - `Auxiliary Δt Loss` decreased from ~`0.22` to ~`0.13`.
-  - `Longitudinal Patch Retrieval Top-1 Accuracy` jumped from **96.1%** (Epoch 1) to **99.9–100.0%** (Epoch 5–40).
-- **Phase B Downstream Segmentation Progression (Epoch 05 $\to$ 50):**
-  - Epoch 05: `Train Loss = 0.7693` | `Val Full-3D t2 Dice = 0.5473` | `New/Enlarging Dice = 0.2126` | `ΔVol MAE = 3.324 mL`
-  - **Epoch 15 (Best Checkpoint):** `Train Loss = 0.2634` | **`Val Full-3D t2 Dice = 0.6942`** | **`New/Enlarging Dice = 0.3734`** | `Stable Dice = 0.8170` | `ΔVol MAE = 3.137 mL`
-  - Epoch 45: `Train Loss = 0.1512` | `Val Full-3D t2 Dice = 0.6047` | `New/Enlarging Dice = 0.3077` | `ΔVol MAE = 7.849 mL`
+### 3.3 Defeating Shortcuts & CPU Bottlenecks
+- **Hard-Negative MNI Anchors + Strong 3D Aug:** Pairing canonical periventricular/white-matter anchor sampling (`±6` voxel jitter across different patients) with `3D Cutout + Gamma + Rot90 + Noise` eliminates the MNI coordinate memorization shortcut observed in early prototypes.
+- **Vectorized GPU Batch Augmentation (`apply_simclr_3d_augmentation_batch`):** Moving 3D Gamma/Cutout/rot90/flips from CPU NumPy workers onto GPU tensors cut 40-epoch BraTS SimCLR on an NVIDIA L4 from `>40 min` (`1.84s/batch` CPU bottleneck) down to **`16.8 min`** (`25.2s/epoch`).
 
 ---
 
-## 4. Diagnostic Analysis: Phase A vs. Phase B Results
+## 4. Historical v1 Diagnostic Lesson (ResNet-18 Prototype)
 
-Comparing the saved Fold 0 JSON metrics on held-out validation patient `training01`:
-
-| Metric (Held-Out `training01`) | Phase A (Latest Fold 0 JSON) | Phase A (NB03 Inline Comparison) | Phase B (Longitudinal SimCLR) | Observation |
-| :--- | :---: | :---: | :---: | :--- |
-| **Overall $t_2$ Lesion Dice** ($\uparrow$) | `0.7394` | **`0.7457`** | `0.6942` | Phase A matched the `0.7342` human expert ceiling; Phase B was lower by `0.045`–`0.052`. |
-| **New / Enlarging Lesion Dice** ($\uparrow$) | `0.4075` | **`0.4420`** | `0.3734` | Detecting subtle new lesion rims remains the hardest sub-task. |
-| **Stable Plaque Dice** ($\uparrow$) | `0.8343` | **`0.8440`** | `0.8170` | Both recover chronic stable plaques reliably. |
-| **Predicted $t_2$ Vol vs. GT (`16.65 mL`)** | `12.23 mL` | — | **`14.67 mL`** | Phase B cut under-segmentation bias in half (`-4.42 mL` $\to$ `-1.99 mL`). |
-| **$\Delta$ Volume MAE** ($\downarrow$) | `4.420 mL` | **`2.921 mL`** | `3.137 mL` | Phase B reduced volume-change error by **29%** relative to latest Phase A (`4.420` $\to$ `3.137 mL`). |
-
-### Why Did Phase B Underperform Phase A on Dice? (3 Root Causes Found in Logs & Plots)
-
-1. **Bug in Colab Logs — MedicalNet Pretrained Weights Fell Back to Random Init**
-   Both Notebook 02 and Notebook 03 logged:
-   ```text
-   WARNING:src.models.backbone:Could not download MedicalNet pretrained weights
-   (Please set shortcut_type to A and bias_downsample to True when using pretrained MedicalNet resnet18);
-   falling back to random init.
-   ```
-   MONAI's pretrained MedicalNet `resnet18` requires `bias_downsample=True`, whereas `src/models/backbone.py` passed `bias_downsample=False`. Consequently:
-   - **In Phase A**, the frozen backbone acted as a **fixed random 3D multi-scale projector** while the 7.83M-parameter decoder + full-res raw skip (`[x_t2, x_t2 - x_t1]`) learned the segmentation task cleanly.
-   - **In Phase B**, `layer1`–`layer3` remained **frozen random matrices**, while SimCLR updated `conv1` (input stem) and `layer4` (final stage). Adapting `conv1` *in front of* three frozen random layers distorted intermediate skip features `f0`–`f3` that the U-Net decoder depended on.
-
-2. **SimCLR "MNI Coordinate Shortcut" (Visible in Notebook 03 Curves)**
-   In Notebook 03 Cell 4, `Top-1 Retrieval Accuracy` hit **96.1% at Epoch 1** and **99.9–100.0% by Epoch 5**, with `NT-Xent Loss` saturating at `0.03`. Because every volume is co-registered in MNI space and patches only used $\pm 2$-voxel jitter and mild $\pm 8\%$ intensity jitter, $(p_{t_1}, p_{t_2})$ at coordinate $(x,y,z)$ share nearly identical gross brain anatomy compared to patches from other MNI coordinates. The encoder solved the contrastive objective in ~3 epochs via global anatomical location rather than learning fine white-matter lesion textures.
-
-3. **Accelerated Downstream Overfitting in Phase B (Epoch 15 vs. Epoch 45)**
-   Phase B peaked early at **Epoch 15** (`Val Dice = 0.6942`, `Train Loss = 0.2634`) and degraded by **-9.0% Dice** by **Epoch 45** (`Val Dice = 0.6047`, `Train Loss = 0.1512`). By contrast, Phase A's training loss remained higher (`0.1862`–`0.1969`) and generalized smoothly through Epoch 40 (`0.7394`). Unfreezing `conv1` + `layer4` without regularization made the 4-patient supervised decoder overfit `training02`–`training05` much faster.
+In the initial v1 ResNet-18 run, Phase B underperformed Phase A (`0.6942` vs. `0.7394` Dice) due to three bugs identified and resolved in v2:
+1. `bias_downsample=False` prevented MONAI's pretrained MedicalNet `resnet18` weights from loading (`bias_downsample=True` fixed this).
+2. Unfreezing `conv1` while leaving `layer1`–`layer3` frozen distorted intermediate skip features, while mild jitter allowed `Top-1` accuracy to hit `100%` by Epoch 5 via MNI coordinate memorization.
+3. Missing decoder regularization caused early overfitting by Epoch 15 (`0.6942` $\to$ `0.6047` by Epoch 45), resolved by `Dropout3d`, higher `weight_decay`, and unfreezing `layer3+layer4`.
 
 ---
 
-## 5. Recommended Next Upgrades (v2 Roadmap)
+## 5. Final Fold 0 Experimental Results (`training01`, Zero Leakage)
 
-1. **Load True MedicalNet Weights:** Set `bias_downsample=True` in `src/models/backbone.py` (and fail loudly if pretrained download fails when `pretrained=True`).
-2. **Eliminate the SimCLR Coordinate Shortcut:** Add stronger 3D augmentations (random 3D Cutout/coarse dropout, gamma contrast jitter, small 3D affine rotations) and **hard-negative coordinate mining** (ensuring negatives in each batch include patches from the *same* MNI region across *different* patients).
-3. **Prevent Decoder Overfitting:** Unfreeze `layer3 + layer4` (keeping pretrained `conv1` frozen or at $0.1\times$ LR), add `Dropout3d(0.15)` in the decoder, and select checkpoints strictly via early stopping on validation `t2_dice`.
+Running both backbones cleanly with true pretrained weights (`pretrained_loaded=True`), anti-shortcut SimCLR (`Top-1` converging smoothly from `~20–61%` $\to$ `~98.0%` over 40 epochs), and regularized U-Net decoding on **NVIDIA L4** yields:
+
+| Backbone & Training Phase | Overall $t_2$ Dice ($\uparrow$) | New / Enlarging Dice ($\uparrow$) | Stable Plaque Dice ($\uparrow$) | $\Delta$Vol MAE ($\downarrow$, mL) |
+| :--- | :---: | :---: | :---: | :---: |
+| *Human Inter-Rater Ceiling (`mask1` vs. `mask2`)* | *`0.7342`* | — | — | — |
+| **MedicalNet ResNet-18 — Phase A (Frozen)** | `0.6310` | `0.3075` | `0.7235` | `7.143` |
+| **MedicalNet ResNet-18 — Phase B (+ SimCLR)** | `0.6668` (`+0.0358`) | `0.3770` (`+0.0695`) | `0.7510` (`+0.0275`) | `6.137` |
+| **BraTS SegResNet — Phase A (Frozen)** | `0.6532` | `0.3608` | `0.7841` | **`2.569`** |
+| **BraTS SegResNet — Phase B (+ SimCLR)** | **`0.7032` (`+0.0499`)** | **`0.4236` (`+0.0628`)** | **`0.7868` (`+0.0027`)** | `4.977` |
+
+### Key Conclusions
+1. **Self-Supervised Domain Adaptation Works:** Across both encoders trained downstream on only **4 labeled patients**, Phase B SimCLR raised overall Dice by **`+0.036` to `+0.050`** and drove the largest gains on clinically critical **New / Enlarging lesions** (**`+0.063` to `+0.070` Dice**).
+2. **Domain-Matched $1\times$-Resolution Backbones Excel at Punctate MS Lesions:** BraTS `SegResNet` outperformed MedicalNet ResNet-18 across every overlap metric (`0.7032` vs. `0.6668` Dice; `0.4236` vs. `0.3770` new/enlarging Dice) due to preserving $1\times$ spatial resolution at `convInit`, native 4-sequence brain MRI priors, and `GroupNorm` stability.
+3. **95.8% of Human Expert Agreement:** Reaching **`0.7032` Full-3D Dice** (with BraTS Phase B SimCLR, best checkpoint at Epoch 25) closes most of the gap to human neuroradiologist agreement (`0.7342`) without seeing baseline masks at input.
+4. **Volume Calibration Trade-Off:** BraTS Phase B achieved sharper spatial overlap (`0.7032` vs. `0.6532` Dice) while slightly under-predicting total $t_2$ burden (`11.75 mL` vs. `16.65 mL` GT) at fixed `threshold=0.5`, raising `ΔVol MAE` relative to Phase A (`4.98` vs. `2.57 mL`). Validation-calibrated probability thresholding on the 4 training folds is a natural next refinement alongside full 5-fold LOPO evaluation.
