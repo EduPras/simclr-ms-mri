@@ -11,12 +11,9 @@ Given a pair of co-registered longitudinal brain MRI scans $(x_{t_1}, x_{t_2})$ 
 
 ## Visual Architecture Overview
 
-> See [docs/THEORY_AND_RESULTS.md](docs/THEORY_AND_RESULTS.md) for mathematical derivations and full experimental analysis. Diagrams are compiled from standalone LaTeX TikZ sources (`docs/figures/tikz/`) via `python3 scripts/generate_diagrams.py`.
-
 ### 1. 4-Modality 3D MRI, Zero-Leakage LOPO Split & Aligned $64^3$ Slicing
 ![4-Modality 3D MRI, Zero-Leakage LOPO Split & Aligned 64³ Slicing](docs/figures/fig1_data_slicing_lopo.png)
 
-> Sources: [TikZ source](docs/figures/tikz/fig1_data_slicing_lopo.tex) | [Vector PDF](docs/figures/fig1_data_slicing_lopo.pdf)
 
 * **4-Modality Input & Normalization:** Stacks co-registered `PD-w`, `T2-w`, `MPRAGE (T1)`, and `FLAIR` volumes ($181 \times 217 \times 181$) and applies per-visit, per-modality brain foreground Z-score normalization ($\Omega$).
 * **Zero-Leakage LOPO-CV:** Builds all ordered forward pairs $(t_i < t_j)$ and isolates `training01` (`6` pairs, `0%` exposure) from both **SimCLR Pool** (`18` subjects, `133` pairs) and **Seg Train** (`4` labeled subjects, `28` pairs).
@@ -25,7 +22,6 @@ Given a pair of co-registered longitudinal brain MRI scans $(x_{t_1}, x_{t_2})$ 
 ### 2. Phase B: Hybrid Longitudinal SimCLR + Auxiliary $\Delta t$
 ![Phase B Hybrid Longitudinal SimCLR + Auxiliary Δt](docs/figures/fig2_phase_b_simclr.png)
 
-> Sources: [TikZ source](docs/figures/tikz/fig2_phase_b_simclr.tex) | [Vector PDF](docs/figures/fig2_phase_b_simclr.pdf)
 
 * **Selective Deep Unfreezing:** Freezes early spatial layers (`Frozen early`, eval norm stats locked) while adapting deeper semantic stages (`Unfrozen deep`: `layer3+layer4` or `down_layers.2+3`).
 * **Anti-Shortcut Contrastive Branch:** `3D Cutout + Aug` and canonical MNI anchors feed `MLP g_φ` onto the unit hypersphere optimized with **Patient-Masked NT-Xent** ($\tau = 0.15$).
@@ -34,7 +30,6 @@ Given a pair of co-registered longitudinal brain MRI scans $(x_{t_1}, x_{t_2})$ 
 ### 3. Downstream `SiameseLongitudinalUNet3D` & 3-State Lesion Evolution
 ![SiameseLongitudinalUNet3D & 3-State MS Lesion Evolution](docs/figures/fig3_siamese_unet_evolution.png)
 
-> Sources: [TikZ source](docs/figures/tikz/fig3_siamese_unet_evolution.tex) | [Vector PDF](docs/figures/fig3_siamese_unet_evolution.pdf)
 
 * **Siamese Encoder & Temporal Differencing:** Encodes $(x_{t_1}, x_{t_2})$ without $M_{t_1}$ at input using either **MedicalNet ResNet-18** or **MONAI BraTS SegResNet**, then computes multi-scale $[F_{t_2}, \Delta F, |\Delta F|]$ maps ($D^{(l)}$).
 * **$\Delta t$ Conditioning & 3D U-Net Decoding:** Modulates the bottleneck with `FiLM(Δt)` and decodes with `skip` connections plus a full-resolution `Raw 1× skip` to predict $\hat{M}_{t_2}$.
