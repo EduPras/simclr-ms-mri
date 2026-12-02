@@ -22,13 +22,14 @@ from src.data.transforms import (
     InMemoryVolumeCache,
     LongitudinalSegmentationPatchDataset,
     apply_simclr_3d_augmentation,
+    apply_simclr_3d_augmentation_batch,
 )
 from src.engine.evaluator import (
     compute_evolution_breakdown,
     compute_longitudinal_pair_metrics,
     predict_full_volume_pair,
 )
-from src.engine.trainer import train_segmentation_epoch, train_simclr_epoch
+from src.engine.trainer import fit_longitudinal_simclr, train_segmentation_epoch, train_simclr_epoch
 from src.losses.contrastive_loss import HybridLongitudinalSSLLoss, PatientMaskedNTXentLoss
 from src.losses.segmentation_loss import EvolutionWeightedDiceFocalLoss
 from src.models.backbones import (
@@ -141,12 +142,23 @@ def test_patient_masked_nt_xent_and_hybrid_ssl_loss() -> None:
 
 
 def test_simclr_3d_augmentation() -> None:
-    """Verify stronger 3D contrastive augmentation (gamma + cutout) preserves shape and finiteness."""
+    """Verify stronger 3D contrastive augmentation (CPU and vectorized batch) preserves shape and finiteness."""
     rng = np.random.default_rng(7)
     patch = rng.normal(0.0, 1.0, size=(4, 32, 32, 32)).astype(np.float32)
     aug = apply_simclr_3d_augmentation(patch, rng)
     assert aug.shape == patch.shape
     assert np.all(np.isfinite(aug))
+
+    # Vectorized batch augmentation should also preserve all-zero background borders
+    batch = torch.zeros((4, 4, 32, 32, 32), dtype=torch.float32)
+    batch[:, :, 4:28, 4:28, 4:28] = torch.randn((4, 4, 24, 24, 24))
+    t1_in = batch.clone()
+    t2_in = batch.clone()
+    t1_aug, t2_aug = apply_simclr_3d_augmentation_batch(t1_in, t2_in)
+    assert t1_aug.shape == batch.shape and t2_aug.shape == batch.shape
+    assert torch.all(torch.isfinite(t1_aug)) and torch.all(torch.isfinite(t2_aug))
+    assert torch.all(t1_aug[:, :, :4, :4, :4] == 0.0)
+    assert torch.all(t2_aug[:, :, :4, :4, :4] == 0.0)
 
 
 def test_end_to_end_simclr_and_segmentation_pipeline(synthetic_isbi_dir: Path) -> None:
@@ -200,6 +212,26 @@ def test_end_to_end_simclr_and_segmentation_pipeline(synthetic_isbi_dir: Path) -
         use_amp=False,
     )
     assert np.isfinite(ssl_metrics["loss"])
+
+    # Also verify fit_longitudinal_simclr auto-detects gpu_augment=True on CPU
+    simclr_gpu_ds = AlignedLongitudinalSimCLRDataset(
+        pairs=split.simclr_pairs[:4],
+        volume_cache=cache,
+        patch_size=patch_size,
+        patches_per_pair=2,
+        augment=True,
+        gpu_augment=True,
+    )
+    simclr_gpu_loader = DataLoader(simclr_gpu_ds, batch_size=4, shuffle=True)
+    fit_hist = fit_longitudinal_simclr(
+        model=simclr_model,
+        dataloader=simclr_gpu_loader,
+        epochs=1,
+        device=device,
+        use_amp=False,
+        verbose=False,
+    )
+    assert len(fit_hist) == 1 and np.isfinite(fit_hist[0]["loss"])
 
     # 2. Downstream Siamese Longitudinal Segmentation step
     seg_ds = LongitudinalSegmentationPatchDataset(

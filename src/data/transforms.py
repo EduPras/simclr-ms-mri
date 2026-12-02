@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import nibabel as nib
@@ -212,6 +213,68 @@ def apply_simclr_3d_augmentation(patch: np.ndarray, rng: np.random.Generator) ->
     return aug
 
 
+@torch.no_grad()
+def _apply_simclr_3d_view_aug_batch(x: torch.Tensor) -> torch.Tensor:
+    """Vectorized per-view 3D intensity, gamma contrast, noise, and 3D Cutout on GPU/CPU."""
+    bsz, n_ch, ph, pw, pd = x.shape
+    device = x.device
+    dtype = x.dtype
+
+    fg = (x.abs() > 1e-6).any(dim=1, keepdim=True)
+    scale = torch.empty((bsz, n_ch, 1, 1, 1), device=device, dtype=dtype).uniform_(0.80, 1.20)
+    shift = torch.empty((bsz, n_ch, 1, 1, 1), device=device, dtype=dtype).uniform_(-0.15, 0.15)
+    gamma = torch.empty((bsz, n_ch, 1, 1, 1), device=device, dtype=dtype).uniform_(0.75, 1.35)
+
+    ch = x * scale + shift
+    ch = torch.sign(ch) * ch.abs().clamp_min(1e-6).pow(gamma) + torch.randn_like(ch) * 0.06
+    aug = torch.where(fg, ch, torch.zeros_like(ch))
+
+    min_side = min(ph, pw, pd)
+    low = max(4, min_side // 5)
+    high = max(low, max(6, min_side // 3))
+    for i in range(bsz):
+        if random.random() < 0.8:
+            n_holes = random.randint(2, 4)
+            for _ in range(n_holes):
+                hx = random.randint(low, high)
+                hy = random.randint(low, high)
+                hz = random.randint(low, high)
+                x0 = random.randint(0, max(0, ph - hx))
+                y0 = random.randint(0, max(0, pw - hy))
+                z0 = random.randint(0, max(0, pd - hz))
+                aug[i, :, x0 : x0 + hx, y0 : y0 + hy, z0 : z0 + hz] = 0.0
+
+    return aug
+
+
+@torch.no_grad()
+def apply_simclr_3d_augmentation_batch(
+    patch_t1: torch.Tensor,
+    patch_t2: torch.Tensor,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """Apply vectorized 3D SimCLR intensity/Cutout per view and synchronous geometry across visits."""
+    aug_t1 = _apply_simclr_3d_view_aug_batch(patch_t1)
+    aug_t2 = _apply_simclr_3d_view_aug_batch(patch_t2)
+
+    bsz = aug_t1.shape[0]
+    rot_ks = [random.randint(0, 3) for _ in range(bsz)]
+    for k in (1, 2, 3):
+        idx = [i for i, rk in enumerate(rot_ks) if rk == k]
+        if idx:
+            idx_t = torch.tensor(idx, device=aug_t1.device, dtype=torch.long)
+            aug_t1[idx_t] = torch.rot90(aug_t1[idx_t], k=k, dims=(2, 3))
+            aug_t2[idx_t] = torch.rot90(aug_t2[idx_t], k=k, dims=(2, 3))
+
+    for dim in (2, 3, 4):
+        idx = [i for i in range(bsz) if random.random() < 0.5]
+        if idx:
+            idx_t = torch.tensor(idx, device=aug_t1.device, dtype=torch.long)
+            aug_t1[idx_t] = torch.flip(aug_t1[idx_t], dims=(dim,))
+            aug_t2[idx_t] = torch.flip(aug_t2[idx_t], dims=(dim,))
+
+    return aug_t1, aug_t2
+
+
 class AlignedLongitudinalSimCLRDataset(Dataset):
     """Samples anatomically aligned 3D foreground patches (p_t1, p_t2) from longitudinal visit pairs."""
 
@@ -224,6 +287,7 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
         max_spatial_jitter: int = 6,
         hard_neg_anchor_prob: float = 0.75,
         augment: bool = True,
+        gpu_augment: bool = False,
     ) -> None:
         self.pairs = list(pairs)
         self.cache = volume_cache
@@ -232,6 +296,7 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
         self.max_spatial_jitter = int(max_spatial_jitter)
         self.hard_neg_anchor_prob = float(hard_neg_anchor_prob)
         self.augment = augment
+        self.gpu_augment = bool(gpu_augment)
 
         all_Patients = sorted({p.patient_id for p in self.pairs})
         self.patient_to_int = {pid: idx for idx, pid in enumerate(all_Patients)}
@@ -293,7 +358,7 @@ class AlignedLongitudinalSimCLRDataset(Dataset):
         p_t1 = extract_3d_patch_with_pad(data_t1["image"], center_t1, self.patch_size)
         p_t2 = extract_3d_patch_with_pad(data_t2["image"], center_t2, self.patch_size)
 
-        if self.augment:
+        if self.augment and not self.gpu_augment:
             p_t1 = apply_simclr_3d_augmentation(p_t1, rng)
             p_t2 = apply_simclr_3d_augmentation(p_t2, rng)
             # Synchronous random axial 90-degree rotation

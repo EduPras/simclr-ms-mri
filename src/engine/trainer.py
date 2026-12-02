@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 import torch
 from torch.utils.data import DataLoader
 
+from src.data.transforms import apply_simclr_3d_augmentation_batch
 from src.losses.contrastive_loss import HybridLongitudinalSSLLoss
 from src.losses.segmentation_loss import EvolutionWeightedDiceFocalLoss
 from src.models.segmentation_decoder import SiameseLongitudinalUNet3D
@@ -24,6 +26,7 @@ def train_simclr_epoch(
     use_amp: bool = True,
     amp_dtype_str: str = "bfloat16",
     grad_clip: float = 1.0,
+    gpu_augment: bool = False,
 ) -> Dict[str, float]:
     """Run one epoch of Phase B Hybrid Longitudinal SimCLR pretraining."""
     model.train()
@@ -40,6 +43,9 @@ def train_simclr_epoch(
         p_t2 = batch["patch_t2"].to(device, non_blocking=True)
         delta_t = batch["delta_t"].to(device, non_blocking=True)
         patient_label = batch["patient_label"].to(device, non_blocking=True)
+
+        if gpu_augment:
+            p_t1, p_t2 = apply_simclr_3d_augmentation_batch(p_t1, p_t2)
 
         optimizer.zero_grad(set_to_none=True)
 
@@ -84,10 +90,18 @@ def fit_longitudinal_simclr(
     use_amp: bool = True,
     amp_dtype_str: str = "bfloat16",
     save_path: Optional[Union[str, Path]] = None,
+    gpu_augment: Optional[bool] = None,
+    verbose: bool = True,
+    log_every: int = 1,
 ) -> List[Dict[str, float]]:
     """Train Phase B Longitudinal SimCLR and optionally save adapted backbone weights."""
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    if gpu_augment is None:
+        effective_gpu_augment = bool(getattr(dataloader.dataset, "gpu_augment", False))
+    else:
+        effective_gpu_augment = bool(gpu_augment)
 
     model = model.to(device)
     criterion = HybridLongitudinalSSLLoss(temperature=temperature, lambda_delta_t=lambda_delta_t)
@@ -96,7 +110,9 @@ def fit_longitudinal_simclr(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
 
     history: List[Dict[str, float]] = []
+    fit_start = time.perf_counter()
     for epoch in range(1, epochs + 1):
+        ep_start = time.perf_counter()
         metrics = train_simclr_epoch(
             model=model,
             dataloader=dataloader,
@@ -105,16 +121,30 @@ def fit_longitudinal_simclr(
             device=device,
             use_amp=use_amp,
             amp_dtype_str=amp_dtype_str,
+            gpu_augment=effective_gpu_augment,
         )
         scheduler.step()
+        epoch_s = time.perf_counter() - ep_start
+        elapsed_s = time.perf_counter() - fit_start
         metrics["epoch"] = float(epoch)
         metrics["lr"] = float(optimizer.param_groups[0]["lr"])
         history.append(metrics)
+
+        if verbose and (epoch == 1 or epoch % max(log_every, 1) == 0 or epoch == epochs):
+            print(
+                f"[SimCLR Epoch {epoch:02d}/{epochs:02d}] "
+                f"Loss: {metrics['loss']:.4f} | NT-Xent: {metrics['nt_xent_loss']:.4f} | "
+                f"Δt Loss: {metrics['delta_t_loss']:.4f} | Top-1: {metrics['top1_acc'] * 100:.2f}% | "
+                f"LR: {metrics['lr']:.2e} | {epoch_s:.1f}s/ep (elapsed {elapsed_s / 60:.1f}m)",
+                flush=True,
+            )
 
     if save_path is not None:
         save_p = Path(save_path)
         save_p.parent.mkdir(parents=True, exist_ok=True)
         torch.save(model.backbone.state_dict(), save_p)
+        if verbose:
+            print(f"Saved Phase B SimCLR backbone weights to {save_p}", flush=True)
 
     return history
 

@@ -1,154 +1,126 @@
-\documentclass[tikz,border=10pt]{standalone}
+\documentclass[tikz,border=12pt]{standalone}
 \input{tikz_macros.tex}
 
 \begin{document}
 \begin{tikzpicture}[x=1cm, y=1cm]
 
   % =========================================================================
-  % 1. SIAMESE INPUTS & DESCENDING 3D ENCODER PYRAMIDS
+  % 1. SIAMESE INPUTS & FROZEN 3D ENCODER PYRAMIDS
   % =========================================================================
-  \node[imgframe] (xt1) at (0.85, 2.20)
+  \node[imgframe] (xt1) at (0.85, 2.05)
     {\includegraphics[width=1.80cm,height=2.05cm]{../assets/visit_t1_mask.png}};
-  \node[font=\footnotesize\bfseries] at (0.85, 3.55) {$\tilde{x}_{t_1} \in \mathbb{R}^{4\times 64^3}$};
-  \node[font=\tiny, color=muted] at (0.85, 0.95) {(no $M_{t_1}$ input)};
+  \node[font=\small\bfseries] at (0.85, 3.38) {$x_{t_1}$};
+  \node[font=\scriptsize, color=muted] at (0.85, 0.78) {(no $M_{t_1}$ input)};
 
   \node[imgframe] (xt2) at (0.85, -1.55)
     {\includegraphics[width=1.80cm,height=2.05cm]{../assets/visit_t2_flair.png}};
-  \node[font=\footnotesize\bfseries] at (0.85, -0.20) {$\tilde{x}_{t_2} \in \mathbb{R}^{4\times 64^3}$};
+  \node[font=\small\bfseries] at (0.85, -0.22) {$x_{t_2}$};
 
-  \draw[flowblue] (xt1.east) -- (2.35, 2.20);
-  \draw[flowblue] (xt2.east) -- (2.35, -1.55);
+  \draw[flowblue] (xt1.east) -- (2.30, 2.05);
+  \draw[flowblue] (xt2.east) -- (2.30, -1.55);
 
-  % Top Siamese Encoder 3D Cuboids (t1)
-  \drawcuboid{2.45}{2.20}{0.22}{1.80}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{3.22}{2.20}{0.30}{1.38}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{4.08}{2.20}{0.42}{1.00}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{5.08}{2.20}{0.56}{0.68}{0.18}{0.14}{encfill}{encblue}
+  % Top encoder pyramid (t1)
+  \drawcuboid{2.40}{2.05}{0.22}{1.75}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{3.18}{2.05}{0.30}{1.35}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{4.04}{2.05}{0.40}{0.98}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{5.02}{2.05}{0.54}{0.68}{0.18}{0.14}{encfill}{encblue}
 
-  % Bottom Siamese Encoder 3D Cuboids (t2)
-  \drawcuboid{2.45}{-1.55}{0.22}{1.80}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{3.22}{-1.55}{0.30}{1.38}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{4.08}{-1.55}{0.42}{1.00}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{5.08}{-1.55}{0.56}{0.68}{0.18}{0.14}{encfill}{encblue}
+  % Bottom encoder pyramid (t2)
+  \drawcuboid{2.40}{-1.55}{0.22}{1.75}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{3.18}{-1.55}{0.30}{1.35}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{4.04}{-1.55}{0.40}{0.98}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{5.02}{-1.55}{0.54}{0.68}{0.18}{0.14}{encfill}{encblue}
 
-  % Shared frozen weights indicator
-  \draw[sharedlink] (3.85, 1.18) -- (3.85, -0.52);
-  \node[bluebox, inner sep=3pt, font=\scriptsize\bfseries] at (3.85, 0.33) {Siamese Frozen $f_\theta$};
+  \draw[sharedlink] (3.85, 1.05) -- (3.85, -0.55);
+  \node[bluebox, inner sep=4pt, font=\footnotesize\bfseries] at (3.85, 0.25) {Siamese Frozen $f_\theta$};
+  \node[font=\footnotesize, color=muted] at (3.85, -2.85) {ResNet-18 or BraTS SegResNet};
 
-  % Braces gathering multi-scale pyramids {F_t1^(l)} and {F_t2^(l)} cleanly
+  % Gather braces
   \draw[decorate, decoration={brace, amplitude=4.5pt}, draw=encblue, line width=0.75pt]
-    (5.88, 3.18) -- (5.88, 1.25) node[midway, right=4pt, font=\scriptsize\bfseries, color=encblue] (ft1_pyr) {$\{F^{(l)}_{t_1}\}$};
+    (5.82, 3.00) -- (5.82, 1.12) node[midway, right=3pt] (ft1_pyr) {};
   \draw[decorate, decoration={brace, amplitude=4.5pt}, draw=encblue, line width=0.75pt]
-    (5.88, -0.58) -- (5.88, -2.50) node[midway, right=4pt, font=\scriptsize\bfseries, color=encblue] (ft2_pyr) {$\{F^{(l)}_{t_2}\}$};
-
-  % Backbone tracks note below encoder (well clear of FiLM box!)
-  \node[mathbox, inner sep=4pt, font=\scriptsize, align=left, text width=5.6cm] at (3.00, -3.55) {%
-    \textbf{Pluggable $f_\theta$ Backbones:}\\
-    $\bullet$ \textcolor{encblue}{\textbf{MedicalNet ResNet-18:}} 5 stages ($64\!\to\!512$), $1\!\to\!4$ch\\
-    $\bullet$ \textcolor{sslteal}{\textbf{MONAI BraTS SegResNet:}} 4 stages ($16\!\to\!128$), $1\times$ stem
-  };
+    (5.82, -0.62) -- (5.82, -2.48) node[midway, right=3pt] (ft2_pyr) {};
 
   % =========================================================================
-  % 2. MULTI-SCALE TEMPORAL DIFFERENCE PYRAMID + FiLM(Δt)
+  % 2. MULTI-SCALE TEMPORAL DIFFERENCE + FiLM(Δt)
   % =========================================================================
-  \node[font=\footnotesize\bfseries, color=sslteal!85!black, align=center] at (8.35, 4.30) {%
-    Multi-Scale Diff Fusion\\[1pt]
-    {\scriptsize $D^{(l)} = \Phi_l\big([F^{(l)}_{t_2},\, \Delta F^{(l)},\, |\Delta F^{(l)}|]\big)$}
+  \node[font=\small\bfseries, color=sslteal!85!black, align=center] at (7.95, 4.00) {%
+    Temporal Diff\\[-1pt]
+    {\footnotesize $[F_{t_2},\, \Delta F,\, |\Delta F|]$}
   };
 
-  % Clean bus routing from {F_t1^(l)} and {F_t2^(l)} into D^(0)..D^(3)
-  \draw[encblue, line width=0.8pt] (ft1_pyr.east) -- (7.25, 2.22);
-  \draw[encblue, line width=0.8pt] (ft2_pyr.east) -- (7.25, -1.54);
-  \draw[encblue, line width=0.85pt] (7.25, 2.95) -- (7.25, -1.54);
-  \foreach \yy in {2.95, 1.58, 0.25, -1.15} {
-    \draw[flowteal] (7.25, \yy) -- (7.80, \yy);
+  \draw[encblue, line width=0.8pt] (ft1_pyr.west) -- (6.75, 2.06);
+  \draw[encblue, line width=0.8pt] (ft2_pyr.west) -- (6.75, -1.55);
+  \draw[encblue, line width=0.85pt] (6.75, 2.85) -- (6.75, -1.55);
+  \foreach \yy in {2.85, 1.50, 0.20, -1.15} {
+    \draw[flowteal] (6.75, \yy) -- (7.30, \yy);
   }
 
-  % 4 Well-Spaced Multi-Scale Difference Cuboids D^(0) .. D^(3)
-  \drawcuboid{7.88}{2.95}{0.26}{1.20}{0.18}{0.14}{sslfill}{sslteal}
-  \node[font=\scriptsize\bfseries, color=sslteal!85!black, anchor=west] at (8.36, 3.00) {$D^{(0)}$};
+  \drawcuboid{7.38}{2.85}{0.26}{1.18}{0.18}{0.14}{sslfill}{sslteal}
+  \node[font=\footnotesize\bfseries, color=sslteal!85!black, anchor=west] at (7.86, 2.90) {$D^{(0)}$};
 
-  \drawcuboid{7.88}{1.58}{0.34}{0.98}{0.18}{0.14}{sslfill}{sslteal}
-  \node[font=\scriptsize\bfseries, color=sslteal!85!black, anchor=west] at (8.44, 1.63) {$D^{(1)}$};
+  \drawcuboid{7.38}{1.50}{0.34}{0.96}{0.18}{0.14}{sslfill}{sslteal}
+  \node[font=\footnotesize\bfseries, color=sslteal!85!black, anchor=west] at (7.94, 1.55) {$D^{(1)}$};
 
-  \drawcuboid{7.88}{0.25}{0.44}{0.80}{0.18}{0.14}{sslfill}{sslteal}
-  \node[font=\scriptsize\bfseries, color=sslteal!85!black, anchor=west] at (8.54, 0.30) {$D^{(2)}$};
+  \drawcuboid{7.38}{0.20}{0.44}{0.78}{0.18}{0.14}{sslfill}{sslteal}
+  \node[font=\footnotesize\bfseries, color=sslteal!85!black, anchor=west] at (8.04, 0.25) {$D^{(2)}$};
 
-  \drawcuboid{7.88}{-1.15}{0.56}{0.66}{0.18}{0.14}{sslfill}{sslteal}
+  \drawcuboid{7.38}{-1.15}{0.54}{0.64}{0.18}{0.14}{sslfill}{sslteal}
 
-  % FiLM(Δt) Bottleneck Modulation (cleanly separated at x=9.85)
-  \node[op, draw=dtamber!90!black, fill=dtfill!60] (filmop) at (9.85, -1.15) {$\odot$};
-  \draw[flowamber] (8.62, -1.15) -- (filmop.west);
+  % FiLM(Δt) conditioning
+  \node[op, draw=dtamber!90!black, fill=dtfill!60] (filmop) at (9.35, -1.15) {$\odot$};
+  \draw[flowamber] (8.10, -1.15) -- (filmop.west);
 
-  \node[amberbox, font=\scriptsize] (filmbox) at (9.85, -3.35) {%
-    {\footnotesize\bfseries FiLM($\Delta t$)}\\[2pt]
-    $\Delta t \xrightarrow{\text{MLP}} (\gamma, \beta)$\\[1pt]
-    $\tilde{D}^{(N)} = (1\!+\!\gamma)\!\odot\! D^{(N)} \!+\! \beta$
-  };
+  \node[amberbox, font=\footnotesize\bfseries, inner xsep=8pt, inner ysep=5pt] (filmbox) at (9.35, -2.55) {FiLM($\Delta t$)};
   \draw[flowamber] (filmbox.north) -- (filmop.south);
 
-  \drawcuboid{10.75}{-1.15}{0.56}{0.66}{0.18}{0.14}{dtfill}{dtamber}
-  \draw[flowamber] (filmop.east) -- (10.72, -1.15);
-  \node[font=\scriptsize\bfseries, color=dtamber!90!black] at (11.10, -0.52) {$\tilde{D}^{(N)}$};
+  \drawcuboid{10.22}{-1.15}{0.54}{0.64}{0.18}{0.14}{dtfill}{dtamber}
+  \draw[flowamber] (filmop.east) -- (10.18, -1.15);
+  \node[font=\footnotesize\bfseries, color=dtamber!90!black] at (10.55, -0.52) {$\tilde{D}^{(3)}$};
 
   % =========================================================================
   % 3. ASCENDING 3D U-NET DECODER + SKIP CONNECTIONS
   % =========================================================================
-  \node[font=\footnotesize\bfseries, color=encblue!90!black, align=center] at (14.15, 4.30) {%
-    3D U-Net Decoder\\[1pt]
-    {\scriptsize (\texttt{Trilinear + IN3d + Dropout3d})}
-  };
+  \node[font=\small\bfseries, color=encblue!90!black] at (13.75, 4.00) {3D U-Net Decoder};
 
-  % Ascending Decoder Cuboids aligned cleanly with D^(2), D^(1), D^(0)
-  \drawcuboid{12.45}{0.25}{0.46}{0.82}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{13.70}{1.58}{0.36}{1.02}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{14.95}{2.95}{0.28}{1.24}{0.18}{0.14}{encfill}{encblue}
-  \drawcuboid{16.25}{2.95}{0.22}{1.48}{0.18}{0.14}{evolfill}{evolred}
+  \drawcuboid{11.90}{0.20}{0.44}{0.80}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{13.10}{1.50}{0.34}{1.00}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{14.30}{2.85}{0.26}{1.20}{0.18}{0.14}{encfill}{encblue}
+  \drawcuboid{15.55}{2.85}{0.22}{1.44}{0.18}{0.14}{evolfill}{evolred}
+  \node[font=\footnotesize\bfseries, color=evolred] at (15.75, 1.92) {$\hat{M}_{t_2}$};
 
-  % Upward decoder transitions
-  \draw[flowblue] (11.48, -1.15) -| (12.68, -0.18);
-  \draw[flowblue] (13.08, 0.25)  -| (13.88, 1.04);
-  \draw[flowblue] (14.23, 1.58)  -| (15.09, 2.30);
-  \draw[flowred]  (15.42, 2.95)  -- (16.22, 2.95);
+  \draw[flowblue] (10.94, -1.15) -| (12.12, -0.22);
+  \draw[flowblue] (12.52, 0.20)  -| (13.27, 0.98);
+  \draw[flowblue] (13.62, 1.50)  -| (14.43, 2.23);
+  \draw[flowred]  (14.74, 2.85)  -- (15.52, 2.85);
 
-  % Horizontal multi-scale skip connections across the U-Net valley
-  \draw[skip] (9.16, 0.25) -- node[above=0.5pt, font=\tiny, color=sslteal!85!black] {skip} (12.40, 0.25);
-  \draw[skip] (9.06, 1.58) -- node[above=0.5pt, font=\tiny, color=sslteal!85!black] {skip} (13.65, 1.58);
-  \draw[skip] (8.96, 2.95) -- node[above=0.5pt, font=\tiny, color=sslteal!85!black] {skip} (14.90, 2.95);
+  % Skip connections
+  \draw[skip] (8.68, 0.20) -- node[above=1pt, font=\scriptsize, color=sslteal!85!black] {skip} (11.86, 0.20);
+  \draw[skip] (8.58, 1.50) -- node[above=1pt, font=\scriptsize, color=sslteal!85!black] {skip} (13.06, 1.50);
+  \draw[skip] (8.48, 2.85) -- node[above=1pt, font=\scriptsize, color=sslteal!85!black] {skip} (14.26, 2.85);
 
-  % Raw full-resolution skip [x_t2, x_t2 - x_t1] high above both headers (y = 5.10)
-  \draw[rawskip] (0.85, 3.88) -- (0.85, 5.10) -- node[above=1pt, font=\scriptsize, color=muted] {Raw $1\times$ skip $[\tilde{x}_{t_2},\, \tilde{x}_{t_2}-\tilde{x}_{t_1}]$} (16.36, 5.10) -- (16.36, 3.86);
-
-  % Sliding Window & Loss annotation cleanly positioned under output head (x=15.65, y=-1.35)
-  \node[bluebox, font=\scriptsize, text width=4.1cm] (swbox) at (15.65, -1.35) {%
-    {\footnotesize\bfseries Full-3D Sliding Window}\\[2pt]
-    $64^3$ ROI $\cdot$ $50\%$ Gaussian overlap\\
-    $\to \hat{M}_{t_2} \in \{0,1\}^{181\times 217\times 181}$
-  };
-  \node[notelbl] at (15.65, -2.75) {Loss: $\mathcal{L}_{\text{Dice}} + \mathcal{L}_{\text{Focal}}(2\times\text{ on } M_{t_2}\!\neq\! M_{t_1})$};
-
-  % Connect Final Output Cuboid -> Sliding Window -> Predicted Evolution
-  \draw[flowblue] (16.36, 2.18) -- (16.36, -0.58);
-  \draw[flowred] (swbox.east) -- (18.25, -1.35) -- (18.25, 1.65) -- (18.68, 1.65);
+  % Raw 1x skip cleanly above headers
+  \draw[rawskip] (0.85, 3.68) -- (0.85, 4.65) -- node[above=2pt, font=\footnotesize, color=muted] {Raw $1\times$ skip} (15.66, 4.65) -- (15.66, 3.72);
 
   % =========================================================================
-  % 4. REAL 3-STATE LESION EVOLUTION OUTPUT & LEGEND
+  % 4. SLIDING WINDOW -> PREDICTED vs. GROUND TRUTH EVOLUTION + INLINE LEGEND
   % =========================================================================
-  \node[imgframe, draw=evolred, line width=1.05pt] (predim) at (20.10, 1.65)
-    {\includegraphics[width=2.50cm,height=2.95cm]{../assets/pred_evolution.png}};
-  \node[font=\footnotesize\bfseries] at (20.10, 3.42) {Predicted Evolution};
+  \draw[flowred] (15.96, 2.85) -- (18.65, 2.85) -- (18.65, 1.40) -- (19.35, 1.40);
+  \node[font=\footnotesize\bfseries, color=ink, align=center] at (17.30, 3.28) {3D Sliding\\[-1pt]Window};
 
-  \node[imgframe, draw=muted, line width=0.8pt] (gtim) at (22.65, 1.65)
-    {\includegraphics[width=1.70cm,height=2.00cm]{../assets/gt_evolution.png}};
-  \node[font=\scriptsize\bfseries, color=muted] at (22.65, 2.90) {Ground Truth};
-  \node[font=\tiny, color=muted] at (22.65, 0.38) {(\texttt{training01}, $z\!=\!97$)};
+  \node[imgframe, draw=evolred, line width=1.05pt] (predim) at (20.70, 1.40)
+    {\includegraphics[width=2.45cm,height=2.90cm]{../assets/pred_evolution.png}};
+  \node[font=\small\bfseries] at (20.70, 3.15) {Predicted Evolution};
 
-  % Clean LaTeX set-notation legend
-  \node[mathbox, inner sep=5pt, align=left, font=\scriptsize] at (21.30, -1.85) {%
-    \textbf{3-State Decomposition ($\hat{M}_{t_2}$ vs.\ $M_{t_1}$):}\\[3pt]
-    \textcolor{stableblue}{$\blacksquare$}\; \textbf{Stable Plaque:} $\quad M_{t_1} \cap \hat{M}_{t_2}$\\[2pt]
-    \textcolor{newred}{$\blacksquare$}\; \textbf{New / Enlarging:} $\;\hat{M}_{t_2} \setminus M_{t_1}$\\[2pt]
-    \textcolor{shrinkgreen}{$\blacksquare$}\; \textbf{Shrinking:} $\qquad\;\; M_{t_1} \setminus \hat{M}_{t_2}$
+  \node[imgframe, draw=muted, line width=0.8pt] (gtim) at (23.20, 1.40)
+    {\includegraphics[width=1.75cm,height=2.05cm]{../assets/gt_evolution.png}};
+  \node[font=\footnotesize\bfseries, color=muted] at (23.20, 2.70) {Ground Truth};
+
+  % Minimal horizontal 3-state color key
+  \node[mathbox, inner xsep=9pt, inner ysep=5pt, font=\footnotesize] at (21.70, -0.82) {%
+    \textcolor{stableblue}{$\blacksquare$}\; \textbf{Stable} \quad
+    \textcolor{newred}{$\blacksquare$}\; \textbf{New / Enlarging} \quad
+    \textcolor{shrinkgreen}{$\blacksquare$}\; \textbf{Shrinking}
   };
 
 \end{tikzpicture}
