@@ -1,5 +1,9 @@
 # Longitudinal MS Brain MRI Lesion Evolution (`SimCLR` + `3D Siamese U-Net`)
 
+<p align="center">
+  <img src="docs/figures/hero_z_sweep.gif" width="100%" alt="Animated 3D Axial Slice Sweep across Z=40..128 with Mid-Sagittal Locator and Z-Slider" />
+</p>
+
 A PyTorch + MONAI pipeline that tracks **how Multiple Sclerosis (MS) white-matter plaques grow, shrink, or stay stable between MRI visits** on the **ISBI 2015 Longitudinal MS Lesion Dataset**.
 
 The core challenge is **label scarcity**: out of **19 patients (`82` 3D scans)**, only **5 patients** have expert lesion masks, while **14 test patients** have no masks at all. We test whether self-supervised pretraining (**Phase B**) on all available unlabeled visit pairs improves longitudinal lesion segmentation over an off-the-shelf frozen pretrained backbone (**Phase A**).
@@ -18,12 +22,6 @@ The core challenge is **label scarcity**: out of **19 patients (`82` 3D scans)**
 <p align="center">
   <img src="docs/figures/hero_segmentation_comparison.png" width="100%" alt="Ground Truth vs Phase A Frozen vs Phase B Longitudinal SimCLR on Unseen Patient training01" />
 </p>
-
-<p align="center">
-  <img src="docs/figures/hero_z_sweep.gif" width="100%" alt="Animated 3D Axial Slice Sweep across Z=40..128 with Mid-Sagittal Locator and Z-Slider" />
-</p>
-
-> *Interactive-style 3D slice sweep (`z = 40 → 128`, pausing at peak evolution slice `z = 97`) across held-out patient `training01`, showing baseline Visit $`t_1`$, ground-truth evolution, frozen BraTS Phase A, and SimCLR-adapted Phase B predictions.*
 
 > **What you are seeing above:** Given only two co-registered 3D MRI scans—baseline Visit $`t_1`$ and follow-up Visit $`t_2`$ (**no baseline mask is given as input**)—the model predicts the 3D Visit $`t_2`$ lesion mask ($`\hat{M}_{t_2}`$). Comparing that prediction post-hoc against Visit $`t_1`$ maps **Stable plaques** ($`M_{t_1} \cap \hat{M}_{t_2}`$), **New / Enlarging progression** ($`\hat{M}_{t_2} \setminus M_{t_1}`$), and **Shrinking / Resolved plaques** ($`M_{t_1} \setminus \hat{M}_{t_2}`$).
 
@@ -104,9 +102,7 @@ Evaluated across all `6` forward visit pairs of `training01` (`Human Inter-Rater
 
 ---
 
-## Project Structure & Further Reading
-
-> See [docs/THEORY_AND_RESULTS.md](docs/THEORY_AND_RESULTS.md) for mathematical derivations and Fold 0 training logs. Diagrams and 300-DPI hero images are built reproducibly via `python3 scripts/generate_diagrams.py`.
+## Project Structure
 
 ```text
 simclr-ms-mri/
