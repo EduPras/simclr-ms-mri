@@ -19,6 +19,12 @@ The core challenge is **label scarcity**: out of **19 patients (`82` 3D scans)**
   <img src="docs/figures/hero_segmentation_comparison.png" width="100%" alt="Ground Truth vs Phase A Frozen vs Phase B Longitudinal SimCLR on Unseen Patient training01" />
 </p>
 
+<p align="center">
+  <img src="docs/figures/hero_z_sweep.gif" width="100%" alt="Animated 3D Axial Slice Sweep across Z=40..128 with Mid-Sagittal Locator and Z-Slider" />
+</p>
+
+> *Interactive-style 3D slice sweep (`z = 40 → 128`, pausing at peak evolution slice `z = 97`) across held-out patient `training01`, showing baseline Visit $`t_1`$, ground-truth evolution, frozen BraTS Phase A, and SimCLR-adapted Phase B predictions.*
+
 > **What you are seeing above:** Given only two co-registered 3D MRI scans—baseline Visit $`t_1`$ and follow-up Visit $`t_2`$ (**no baseline mask is given as input**)—the model predicts the 3D Visit $`t_2`$ lesion mask ($`\hat{M}_{t_2}`$). Comparing that prediction post-hoc against Visit $`t_1`$ maps **Stable plaques** ($`M_{t_1} \cap \hat{M}_{t_2}`$), **New / Enlarging progression** ($`\hat{M}_{t_2} \setminus M_{t_1}`$), and **Shrinking / Resolved plaques** ($`M_{t_1} \setminus \hat{M}_{t_2}`$).
 
 ---
@@ -111,7 +117,8 @@ simclr-ms-mri/
 │   ├── THEORY_AND_RESULTS.md        # Mathematical theory, derivations & Fold 0 logs
 │   └── figures/                     # 300-DPI hero PNGs, LaTeX TikZ sources (tikz/), PDFs & MRI assets
 ├── scripts/
-│   └── generate_diagrams.py         # Builds 300-DPI hero PNGs & compiles TikZ figures (pdflatex -> PDF/PNG)
+│   ├── generate_diagrams.py         # Builds 300-DPI hero PNGs & compiles TikZ figures (pdflatex -> PDF/PNG)
+│   └── generate_z_sweep.py          # Renders the 3D axial Z-slice sweep GIF (with sagittal locator & slider)
 ├── src/
 │   ├── data/
 │   │   ├── isbi_dataset.py          # ISBI 2015 NIfTI discovery, visit-pair builder & zero-leakage LOPO splits
